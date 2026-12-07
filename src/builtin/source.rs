@@ -39,11 +39,15 @@ impl super::Builtin for Source {
     let extra: Vec<ShStr> = arg_iter.map(|arg| arg.content()).collect();
     let saved_argv = (!extra.is_empty()).then(|| {
       Shed::vars_mut(|v| {
-        let scope = v.cur_scope_mut();
+        // positional params are read from the nearest function scope, so write there
+        let scope = v.sh_argv_scope_mut();
         let saved = scope.sh_argv().clone();
+        let slot0 = saved.front().cloned().unwrap_or_default();
 
-        scope.clear_pos_args();
-        scope.extend_args(extra);
+        let argv = scope.sh_argv_mut();
+        argv.clear();
+        argv.push_back(slot0);
+        argv.extend(extra);
 
         saved
       })
@@ -56,11 +60,7 @@ impl super::Builtin for Source {
 
     if let Some(saved) = saved_argv {
       Shed::vars_mut(|v| {
-        let scope = v.cur_scope_mut();
-        scope.sh_argv_mut().clear();
-        for arg in saved {
-          scope.bpush_arg(arg);
-        }
+        *v.sh_argv_scope_mut().sh_argv_mut() = saved;
       });
     }
 
