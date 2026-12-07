@@ -43,8 +43,8 @@ impl super::Builtin for Source {
         let scope = v.sh_argv_scope_mut();
         let saved = scope.sh_argv().clone();
         let slot0 = saved.front().cloned().unwrap_or_default();
+        let argv  = scope.sh_argv_mut();
 
-        let argv = scope.sh_argv_mut();
         argv.clear();
         argv.push_back(slot0);
         argv.extend(extra);
@@ -55,7 +55,6 @@ impl super::Builtin for Source {
 
     // source adds an xtrace layer
     let _xtrace = Shed::meta_mut(MetaTab::xtrace_descend);
-
     let result  = rc::source_file(path);
 
     if let Some(saved) = saved_argv {

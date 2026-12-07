@@ -76,9 +76,9 @@ pub(crate) fn xtrace_line(rendered: &[u8]) {
   if !shopt!(set.xtrace) {
     return;
   }
-  let rendered = ShStr::from(rendered);
-
+  let rendered = ShStr::from(rendered.trim());
   let ps4      = params::get_ps4();
+
   let prefix_char = ps4
     .chars()
     .next()
@@ -87,11 +87,10 @@ pub(crate) fn xtrace_line(rendered: &[u8]) {
 
   let depth  = Shed::meta(MetaTab::xtrace_depth);
   let prefix = prefix_char.to_str_lossy().repeat(depth);
-
   let output = varstr!("{prefix}{ps4}{rendered}");
 
   log::debug!("xtrace: {output:?}");
-  errln!("{}", output.to_str_lossy().trim());
+  errln!("{output}");
 }
 
 /// Renamed shopts mapped to their old names
