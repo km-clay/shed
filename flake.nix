@@ -142,7 +142,7 @@
 
     packages.default = rustPlatform.buildRustPackage {
       pname = "shed";
-      version = "0.49.1";
+      version = "0.49.2";
 
       src = self;
       cargoLock = { lockFile = ./Cargo.lock; };
