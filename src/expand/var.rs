@@ -239,6 +239,9 @@ pub(crate) fn expand_var(
 pub(crate) fn emit_words(parsed: &VarName, words: &Words) -> SegStream {
   if parsed.is_all_joined() {
     SegStream::from(words.join_with(&params::get_separator().to_str_lossy()))
+  } else if words.is_empty() && !parsed.is_all_split() {
+    // unset scalar: "${X}" must yield one empty field; only "$@"/"${a[@]}" may vanish
+    SegStream::default()
   } else {
     words_seg(words)
   }
