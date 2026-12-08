@@ -20,7 +20,7 @@ impl super::Builtin for Trap {
   }
 
   fn fork_behavior(&self) -> ForkBehavior {
-    ForkBehavior::literal(true)
+    ForkBehavior::always()
   }
 
   fn strict_opts(&self) -> bool {

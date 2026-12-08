@@ -21,10 +21,13 @@ use crate::{
   },
 };
 
-use super::opt::{self, OptSpec, Parsed};
+use super::{ForkBehavior, opt::{self, OptSpec, Parsed}};
 
 pub(super) struct Scry;
 impl super::Builtin for Scry {
+  fn fork_behavior(&self) -> ForkBehavior {
+    ForkBehavior::always()
+  }
   fn opts(&self) -> Vec<OptSpec> {
     vec![
       opt!("read0" | b'0'),

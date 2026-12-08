@@ -15,7 +15,7 @@ impl super::Builtin for Exec {
   }
 
   fn fork_behavior(&self) -> ForkBehavior {
-    ForkBehavior::literal(true)
+    ForkBehavior::always()
   }
 
   fn execute(&self, mut args: super::BuiltinArgs) -> ShResult<()> {

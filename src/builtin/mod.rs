@@ -335,7 +335,7 @@ impl ForkBehavior {
 
         while let ForkBehavior::Check(get) = behavior {
           if i >= 1000 {
-            behavior = ForkBehavior::literal(true);
+            behavior = ForkBehavior::always();
             break;
           }
           let new_args = args.get(i..).unwrap_or_default();
@@ -372,6 +372,15 @@ impl ForkBehavior {
   /// `true` means it does fork. "Dynamic" means the result is not cached for later.
   pub(crate) const fn dynamic(forks: bool) -> Self {
     Self::Resolved(ForkVerdict::Dynamic(forks))
+  }
+
+  /// Always fork, if the builtin is in a pipeline segment
+  pub(crate) const fn always() -> Self {
+    Self::Resolved(ForkVerdict::Literal(true))
+  }
+  /// Never fork, if the builtin is in a pipeline segment
+  pub(crate) const fn never() -> Self {
+    Self::Resolved(ForkVerdict::Literal(false))
   }
   pub(crate) const fn forks(self) -> bool {
     matches!(
@@ -991,10 +1000,10 @@ impl Builtin for BuiltinBuiltin {
   fn fork_behavior(&self) -> ForkBehavior {
     ForkBehavior::Check(|args| {
       let Some(command) = args.first() else {
-        return ForkBehavior::literal(false);
+        return ForkBehavior::never();
       };
       let Some(builtin) = lookup_builtin(&command.slice()) else {
-        return ForkBehavior::literal(true);
+        return ForkBehavior::always();
       };
 
       match builtin.fork_behavior() {
@@ -1069,7 +1078,7 @@ fn expand_argv(argv: &[Tk]) -> ShResult<Vec<Tk>> {
 pub(crate) struct CommandBuiltin;
 impl Builtin for CommandBuiltin {
   fn fork_behavior(&self) -> ForkBehavior {
-    ForkBehavior::literal(true)
+    ForkBehavior::always()
   }
 
   fn execute(&self, _args: BuiltinArgs) -> ShResult<()> {

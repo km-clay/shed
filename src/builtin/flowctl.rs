@@ -209,7 +209,7 @@ impl super::Builtin for Exit {
   }
 
   fn fork_behavior(&self) -> ForkBehavior {
-    ForkBehavior::literal(true)
+    ForkBehavior::always()
   }
 
   fn execute(&self, args: super::BuiltinArgs) -> ShResult<()> {

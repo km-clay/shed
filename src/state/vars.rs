@@ -1717,6 +1717,11 @@ impl VarTab {
   pub(crate) fn extend_args(&mut self, args: impl IntoIterator<Item = ShStr>) {
     self.sh_argv.extend(args);
   }
+  #[cfg(test)]
+  /// Pop an arg from the back of the arg deque
+  pub(crate) fn bpush_arg(&mut self, arg: ShStr) {
+    self.sh_argv.push_back(arg)
+  }
   /// Pop an arg from the front of the arg deque
   pub(crate) fn fpop_arg(&mut self) -> Option<ShStr> {
     self.sh_argv.pop_front()
