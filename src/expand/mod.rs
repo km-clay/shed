@@ -507,11 +507,16 @@ impl Expander {
         continue;
       }
 
-      let expansions = glob::expand_glob(&pattern_bytes)
-        .into_iter()
-        .map(Word::from);
+      // Ask for an empty result on no match, so the fallback can use the
+      // original word. `expand_glob` would hand back `pattern_bytes`, which
+      // has glob-escaped backslashes (`\\` per literal `\`).
+      let matches = glob::expand_glob_with(&pattern_bytes, glob::GlobOpts::new().null_glob(true));
 
-      glob_words.extend(expansions);
+      if matches.is_empty() && !shopt!(core.nullglob) {
+        glob_words.push(literal.into());
+      } else {
+        glob_words.extend(matches.into_iter().map(Word::from));
+      }
     }
 
     Ok(Words::new(glob_words))
