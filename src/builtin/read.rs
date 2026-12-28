@@ -115,7 +115,7 @@ impl super::Builtin for Read {
     }
 
     if let Some(p) = prompt {
-      out!("{p}");
+      err!("{p}");
     }
 
     let _guard = procio::stdin_is_tty().then(|| {
