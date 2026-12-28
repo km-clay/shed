@@ -5,23 +5,16 @@ use bstr::ByteSlice;
 use nix::poll::PollTimeout;
 
 use crate::{
-  builtin::quote,
-  expand::{Word, alias},
-  match_loop, out,
-  procio::{self, Sink},
-  sherr, signal,
-  state::{
+  builtin::quote, err, expand::{Word, alias}, match_loop, out, procio::{self, Sink}, sherr, signal, state::{
     Shed, params,
     terminal::Terminal,
     vars::{ShStr, VarFlags, VarKind},
-  },
-  util::{
+  }, util::{
     self,
     error::{ShErrKind, ShResult, ShResultExt},
     strops::{self, ParseBytes},
     ui,
-  },
-  varstr,
+  }, varstr,
 };
 
 use super::{super::procio::Sinks, opt::OptSpec};
@@ -59,7 +52,6 @@ impl super::Builtin for Read {
     let mut max_bytes       = None;
     let mut array_name      = None;
     let mut delim           = b'\n';
-
     let     (arg_vec, opts) = args.take_argv();
 
     for opt in opts {
@@ -504,23 +496,28 @@ pub(super) struct ReadKey;
 impl super::Builtin for ReadKey {
   fn opts(&self) -> Vec<OptSpec> {
     vec![
-      OptSpec::new_short("var", b'v').argc(1),
+      OptSpec::new_short("prompt", b'p').argc(1),
       OptSpec::new_short("whitelist", b'w').argc(1),
       OptSpec::new_short("blacklist", b'b').argc(1),
     ]
   }
   fn execute(&self, args: super::BuiltinArgs) -> ShResult<()> {
+    if !args.no_arguments() {
+      return Err(sherr!(ParseErr @ args.span(), "too many arguments").with_code(2))
+    }
     if !Shed::term(Terminal::isatty) {
       return util::with_status(1);
     }
+
     let mut whitelist = None;
     let mut blacklist = None;
-    let mut var_name  = None;
+    let mut prompt = None;
+    let mut status    = 0;
 
     for opt in args.options() {
       match opt.key() {
-        "var" => {
-          var_name = Some(opt.value()?);
+        "prompt" => {
+          prompt = Some(opt.value()?);
         }
         "whitelist" => {
           whitelist = Some(opt.value()?);
@@ -534,6 +531,10 @@ impl super::Builtin for ReadKey {
           );
         }
       }
+    }
+
+    if let Some(prompt) = prompt {
+      err!("{prompt}");
     }
 
     let key = {
@@ -559,23 +560,19 @@ impl super::Builtin for ReadKey {
     if let Some(wl) = whitelist {
       let allowed = alias::expand_keymap(&wl.to_str_lossy());
       if !allowed.contains(&key) {
-        return util::with_status(1);
+        status = 1;
       }
     }
     if let Some(bl) = blacklist {
       let disallowed = alias::expand_keymap(&bl.to_str_lossy());
       if disallowed.contains(&key) {
-        return util::with_status(1);
+        status = 1;
       }
     }
 
-    if let Some(var) = var_name {
-      Shed::vars_mut(|v| v.set_var(&var, VarKind::string(vim_seq), VarFlags::empty()))?;
-    } else {
-      out!("{vim_seq}");
-    }
+    out!("{vim_seq}");
 
-    util::with_status(0)
+    util::with_status(status)
   }
 }
 
