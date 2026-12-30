@@ -827,7 +827,7 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"a");
-    test_input("readkey -v key").unwrap();
+    test_input("readkey >@key").unwrap();
     assert_eq!(state::Shed::get_status(), 0);
     assert_eq!(var!(b"key"), "a");
   }
@@ -852,7 +852,7 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"y");
-    test_input("readkey -v ans -w yn").unwrap();
+    test_input("readkey -w yn >@ans").unwrap();
     assert_eq!(state::Shed::get_status(), 0);
     assert_eq!(var!(b"ans"), "y");
   }
@@ -862,10 +862,9 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"x");
-    test_input("readkey -v ans -w yn").unwrap();
+    test_input("readkey -w yn >@ans").unwrap();
     assert_eq!(state::Shed::get_status(), 1);
-    // var should not be set when whitelist rejects.
-    assert_eq!(var!(b"ans"), "");
+    assert_eq!(var!(b"ans"), "x");
   }
 
   #[test]
@@ -873,9 +872,9 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"q");
-    test_input("readkey -v ans -b q").unwrap();
+    test_input("readkey -b q >@ans").unwrap();
     assert_eq!(state::Shed::get_status(), 1);
-    assert_eq!(var!(b"ans"), "");
+    assert_eq!(var!(b"ans"), "q");
   }
 
   #[test]
@@ -883,9 +882,32 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"a");
-    test_input("readkey -v ans -b q").unwrap();
+    test_input("readkey -b q >@ans").unwrap();
     assert_eq!(state::Shed::get_status(), 0);
     assert_eq!(var!(b"ans"), "a");
+  }
+
+  #[test]
+  fn readkey_prompt_writes_to_stderr() {
+    let g = TestGuard::new();
+    arm_raw_tty();
+    g.feed_tty(b"a");
+    test_input("readkey -p 'pick one: ' >@k").unwrap();
+    assert_eq!(state::Shed::get_status(), 0);
+    assert_eq!(var!(b"k"), "a");
+    assert!(
+      g.read_output().contains("pick one: "),
+      "expected prompt in output, got: {:?}",
+      g.read_output()
+    );
+  }
+
+  #[test]
+  fn readkey_rejects_positional_arg() {
+    let _g = TestGuard::new();
+    arm_raw_tty();
+    test_input("readkey bogus").ok();
+    assert_eq!(state::Shed::get_status(), 2);
   }
 
   #[test]
@@ -895,7 +917,7 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"\r");
-    test_input("readkey -v k").unwrap();
+    test_input("readkey >@k").unwrap();
     assert_eq!(state::Shed::get_status(), 0);
     assert_eq!(var!(b"k"), "<Enter>");
   }
@@ -906,7 +928,7 @@ mod tests {
     let g = TestGuard::new();
     arm_raw_tty();
     g.feed_tty(b"\x01");
-    test_input("readkey -v k").unwrap();
+    test_input("readkey >@k").unwrap();
     assert_eq!(state::Shed::get_status(), 0);
     assert_eq!(var!(b"k"), "<C-a>");
   }
