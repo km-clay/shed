@@ -291,7 +291,7 @@ impl super::Dispatcher {
       child_logic(existing_pgid);
     }
 
-    let cmd_span = expanded.first().and_then(|w| w.span()).unwrap_or_default();
+    let cmd_span  = expanded.first().and_then(|w| w.span()).unwrap_or_default();
     let prev_mask = signal::block_exec_signals();
     let forked = match super::traced_fork(cmd_span, ForkKind::Command) {
       Ok(res) => res,

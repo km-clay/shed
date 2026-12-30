@@ -5,16 +5,24 @@ use bstr::ByteSlice;
 use nix::poll::PollTimeout;
 
 use crate::{
-  builtin::quote, err, expand::{Word, alias}, match_loop, out, procio::{self, Sink}, sherr, signal, state::{
+  builtin::quote,
+  err,
+  expand::{Word, alias},
+  match_loop, out,
+  procio::{self, Sink},
+  sherr, signal,
+  state::{
     Shed, params,
     terminal::Terminal,
     vars::{ShStr, VarFlags, VarKind},
-  }, util::{
+  },
+  util::{
     self,
     error::{ShErrKind, ShResult, ShResultExt},
     strops::{self, ParseBytes},
     ui,
-  }, varstr,
+  },
+  varstr,
 };
 
 use super::{super::procio::Sinks, opt::OptSpec};
@@ -503,7 +511,7 @@ impl super::Builtin for ReadKey {
   }
   fn execute(&self, args: super::BuiltinArgs) -> ShResult<()> {
     if !args.no_arguments() {
-      return Err(sherr!(ParseErr @ args.span(), "too many arguments").with_code(2))
+      return Err(sherr!(ParseErr @ args.span(), "too many arguments").with_code(2));
     }
     if !Shed::term(Terminal::isatty) {
       return util::with_status(1);
@@ -511,7 +519,7 @@ impl super::Builtin for ReadKey {
 
     let mut whitelist = None;
     let mut blacklist = None;
-    let mut prompt = None;
+    let mut prompt    = None;
     let mut status    = 0;
 
     for opt in args.options() {

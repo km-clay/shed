@@ -481,13 +481,16 @@ impl HelpPager {
           .rposition(|(start, _)| line_for(start) <= anchor),
       };
       // wrap around if none found
-      self.search.active_result_idx1 = pos.map_or({
-        if matches!(self.search.dir, Direction::Backward) {
-          self.search.results.len()
-        } else {
-          1
-        }
-      }, |p| p + 1);
+      self.search.active_result_idx1 = pos.map_or(
+        {
+          if matches!(self.search.dir, Direction::Backward) {
+            self.search.results.len()
+          } else {
+            1
+          }
+        },
+        |p| p + 1,
+      );
     }
 
     if jump {

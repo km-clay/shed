@@ -734,7 +734,7 @@ impl Job {
     match sig {
       Signal::SIGTSTP => self.set_stats(WtStat::Stopped(self.pgid, sig)),
       Signal::SIGCONT => self.set_stats(WtStat::Continued(self.pgid)),
-      _ => {}
+      _               => {}
     };
 
     for child in &mut self.children {

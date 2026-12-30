@@ -21,7 +21,10 @@ use crate::{
   },
 };
 
-use super::{ForkBehavior, opt::{self, OptSpec, Parsed}};
+use super::{
+  ForkBehavior,
+  opt::{self, OptSpec, Parsed},
+};
 
 pub(super) struct Scry;
 impl super::Builtin for Scry {
