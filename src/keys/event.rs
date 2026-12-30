@@ -98,8 +98,23 @@ impl KeyEvent {
         seq.extend_from_slice(b"Up");
         needs_angle_bracket = true;
       }
-      KeyCode::Char(ch) => {
-        seq.push((*ch) as u8);
+      KeyCode::Char(ch) => match ch {
+        ch @ (' ' | '<' | '-' | '\\') => {
+          let name = match ch {
+            ' ' => "Space",
+            '<' => "lt",
+            '\\' => "Bslash",
+            '-' => "Minus",
+            _ => unreachable!(),
+          };
+          seq.extend_from_slice(name.as_bytes());
+          needs_angle_bracket = true;
+        }
+        _ => {
+          let mut buf = [0u8; 4];
+          let s = ch.encode_utf8(&mut buf);
+          seq.extend_from_slice(s.as_bytes());
+        }
       }
       KeyCode::Verbatim(s) => seq.extend_from_slice(s.as_bytes()),
       clk @ (KeyCode::MiddleClick(x, y) | KeyCode::RightClick(x, y) | KeyCode::LeftClick(x, y)) => {

@@ -180,6 +180,7 @@ pub(crate) fn parse_key_alias(alias: &str) -> Option<KeyEvent> {
   let     parts: Vec<&str>       = alias.split('-').collect();
   let     (mods_parts, key_name) = parts.split_at(parts.len() - 1);
   let mut mods                   = ModKeys::NONE;
+
   for m in mods_parts {
     match m.to_uppercase().as_str() {
       "C"       => mods |= ModKeys::CTRL,
@@ -198,6 +199,9 @@ pub(crate) fn parse_key_alias(alias: &str) -> Option<KeyEvent> {
     "DEL" | "DELETE"   => KeyCode::Delete,
     "INS" | "INSERT"   => KeyCode::Insert,
     "SPACE"            => KeyCode::Char(' '),
+    "LT"               => KeyCode::Char('<'),
+    "BSLASH"           => KeyCode::Char('\\'),
+    "MINUS"            => KeyCode::Char('-'),
     "UP"               => KeyCode::Up,
     "DOWN"             => KeyCode::Down,
     "LEFT"             => KeyCode::Left,

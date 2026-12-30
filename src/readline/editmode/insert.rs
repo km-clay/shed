@@ -186,7 +186,7 @@ impl EditMode for ViInsert {
     self
       .normal
       .as_ref()
-      .map_or_else(|| CursorStyle::Beam(false), super::EditMode::cursor_style)
+      .map_or(CursorStyle::Beam(false), super::EditMode::cursor_style)
   }
   fn pending_seq(&self) -> Option<ShStr> {
     self.normal.as_ref().and_then(super::EditMode::pending_seq)

@@ -637,7 +637,7 @@ pub(crate) trait Builtin: Sync {
       unreachable!()
     };
 
-    let cmd_span = argv.first().map_or_else(|| span, |tk| tree[tk].span);
+    let cmd_span = argv.first().map_or(span, |tk| tree[tk].span);
 
     let parsed   = self.parse_argv(cmd_span, &tree[*argv], no_split)?;
 
