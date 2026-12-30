@@ -123,9 +123,7 @@ impl super::Dispatcher {
     // argv is not empty. let's set this stuff here.
     let cmd_tk       = &tree[argv.get(0)];
     let cmd_name     = &cmd_tk.slice();
-
     let exec_path    = cmd::lookup_cmd(cmd_name);
-
     let no_fork      = cmd.flags.contains(NdFlags::NO_FORK);
     let _redir_forks = Shed::meta_mut(|m| m.enter_redir_fork(true));
 
@@ -294,9 +292,20 @@ impl super::Dispatcher {
     }
 
     let cmd_span = expanded.first().and_then(|w| w.span()).unwrap_or_default();
-    match super::traced_fork(cmd_span, ForkKind::Command)? {
+    let prev_mask = signal::block_exec_signals();
+    let forked = match super::traced_fork(cmd_span, ForkKind::Command) {
+      Ok(res) => res,
+      Err(e) => {
+        signal::restore_sigmask(&prev_mask);
+        return Err(e);
+      }
+    };
+
+    match forked {
       ForkResult::Child => child_logic(existing_pgid),
       ForkResult::Parent { child } => {
+        signal::restore_sigmask(&prev_mask);
+
         let timer = self.take_timer();
         let job   = self.job_stack.curr_job_mut().unwrap();
 

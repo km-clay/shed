@@ -13,12 +13,9 @@ use std::{
 };
 
 use nix::{
-  libc,
-  sys::{
-    signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction},
-    wait::{WaitPidFlag as WtFlag, WaitStatus as WtStat, waitpid},
-  },
-  unistd::{Pid, getpgid, setpgid},
+  libc, sys::{
+    signal::{SaFlags, SigAction, SigHandler, SigSet, SigmaskHow, Signal, sigaction}, wait::{WaitPidFlag as WtFlag, WaitStatus as WtStat, waitpid},
+  }, unistd::{Pid, getpgid, setpgid},
 };
 
 use super::{
@@ -359,13 +356,47 @@ pub(crate) fn sig_setup() {
 pub(crate) fn reset_signals(is_fg: bool) {
   let default = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
   unsafe {
-    sigaction(Signal::SIGPIPE, &default).ok();
+    for sig in MISC_SIGNALS {
+      sigaction(*sig, &default).ok();
+    }
+
     sigaction(Signal::SIGTSTP, &default).ok();
     if !is_fg {
       sigaction(Signal::SIGTTIN, &default).ok();
       sigaction(Signal::SIGTTOU, &default).ok();
     }
   }
+  nix::sys::signal::pthread_sigmask(
+    SigmaskHow::SIG_SETMASK,
+    Some(&SigSet::empty()),
+    None,
+  ).ok();
+}
+
+pub(crate) fn block_exec_signals() -> SigSet {
+  let mut blocked = SigSet::empty();
+  for sig in MISC_SIGNALS {
+    blocked.add(*sig);
+  }
+  blocked.add(Signal::SIGTSTP);
+
+  let mut prev = SigSet::empty();
+
+  nix::sys::signal::pthread_sigmask(
+    SigmaskHow::SIG_BLOCK,
+    Some(&blocked),
+    Some(&mut prev),
+  ).ok();
+
+  prev
+}
+
+pub(crate) fn restore_sigmask(prev: &SigSet) {
+  nix::sys::signal::pthread_sigmask(
+    SigmaskHow::SIG_SETMASK,
+    Some(prev),
+    None,
+  ).ok();
 }
 
 pub(crate) fn clear_quit_latch() {
