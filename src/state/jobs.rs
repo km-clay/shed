@@ -731,12 +731,12 @@ impl Job {
     self.children.iter().all(JobMember::terminated)
   }
   pub(crate) fn killpg(&mut self, sig: Signal) -> ShResult<()> {
-    let stat = match sig {
-      Signal::SIGTSTP => WtStat::Stopped(self.pgid, Signal::SIGTSTP),
-      Signal::SIGCONT => WtStat::Continued(self.pgid),
-      sig             => WtStat::Signaled(self.pgid, sig, false),
+    match sig {
+      Signal::SIGTSTP => self.set_stats(WtStat::Stopped(self.pgid, sig)),
+      Signal::SIGCONT => self.set_stats(WtStat::Continued(self.pgid)),
+      _ => {}
     };
-    self.set_stats(stat);
+
     for child in &mut self.children {
       if let JobMember::Thread(t) = child {
         match sig {
