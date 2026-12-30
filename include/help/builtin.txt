@@ -4457,16 +4457,17 @@ READONLY                                         *builtin-readonly* *readonly*
 ==============================================================================
 READKEY                                         *builtin-readkey* *readkey*
 
-  `readkey [-v {var}] [-w {whitelist}] [-b {blacklist}]`
+  `readkey [-p {prompt}] [-w {whitelist}] [-b {blacklist}]`
 
   Read a single keypress from the terminal without waiting for Enter.
   Returns immediately after one key event. If stdin is not a terminal,
   returns exit status 1 without reading.
 
-  The key is represented in vim-style notation (e.g. `a`, `<esc>`,
-  `<cr>`, `<space>`, `<c-x>`).
+  The key is written to standard output in vim-style notation (e.g. `a`,
+  `<esc>`, `<cr>`, `<space>`, `<c-x>`). Capture it with a `>@{name}`
+  redirection; see |redir-var|(redir-var).
 
-  `-v {var}`       store the key sequence in {var} instead of printing
+  `-p {prompt}`    write {prompt} to standard error before reading
   `-w {whitelist}` only succeed if the pressed key is in {whitelist}
   `-b {blacklist}` fail if the pressed key is in {blacklist}
 
@@ -4474,13 +4475,15 @@ READKEY                                         *builtin-readkey* *readkey*
   `keymap`.
 
   Returns exit status 1 if the key does not match the whitelist or
-  matches the blacklist.
+  matches the blacklist. The key is written either way.
 
   Examples:
 
-      ```readkey -v key```                 read a key into $key
-      ```readkey -v ch -w 'yn'```          accept only y or n
+      ```readkey >@key```                  read a key into $key
+      ```readkey -w 'yn' >@ch```           accept only y or n
       ```readkey -w '<esc><cr>'```         accept only Escape or Enter
+      ```readkey -p 'continue? ' -w 'yn'```
+                                       prompt, then accept only y or n
 
 ==============================================================================
 RETURN                                           *builtin-return* *return*
