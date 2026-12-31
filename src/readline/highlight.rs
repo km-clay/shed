@@ -117,7 +117,7 @@ impl Palette {
       | CtxTkRule::ParamName
       | CtxTkRule::ParamIndex
       | CtxTkRule::AssignmentLeft => self.variable,
-      CtxTkRule::Glob | CtxTkRule::ExBang => self.glob,
+      CtxTkRule::Glob | CtxTkRule::Brace | CtxTkRule::BraceItem | CtxTkRule::ExBang => self.glob,
       CtxTkRule::Escape
       | CtxTkRule::Tilde
       | CtxTkRule::ArithOp

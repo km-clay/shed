@@ -284,6 +284,7 @@ bitflags! {
     const GLOB              = 1 << 7;  // *, ?, [...]
     const HIST_EXP          = 1 << 8;  // !!
     const TILDE             = 1 << 9;  // ~user
+    const BRACE             = 1 << 10; // {a,b,c}
   }
 }
 
@@ -354,6 +355,8 @@ pub(super) enum CtxTkRule {
   HistExp,
   Escape,
   Tilde,
+  Brace,
+  BraceItem,
   Separator,
 
   Arithmetic,
@@ -1081,6 +1084,82 @@ struct SubSpanCtx<'c, 's> {
   scan_ctx: &'c ScanCtx,
 }
 
+fn scan_brace_group(
+  chars: &mut Peekable<CharIndices>, // starts after the opening brace
+  consumed: &mut usize,
+  span: Span,
+  start: usize,
+) -> CtxTk {
+  let base = span.range().start;
+
+  let mut items      = vec![];
+  let mut inner      = vec![];
+  let mut item_start = start + 1;
+  let mut end        = item_start;
+
+  let close_item = |items: &mut Vec<CtxTk>, inner: &mut Vec<CtxTk>, from: usize, to: usize| {
+    items.push(CtxTk::new(
+      Span::from_range(from..to, span.source()),
+      CtxTkRule::BraceItem,
+      std::mem::take(inner),
+    ));
+  };
+
+  while let Some((i, ch)) = chars.next() {
+    *consumed += ch.len_utf8();
+    let at = i + base;
+    end    = at + ch.len_utf8();
+
+    match ch {
+      '\\' => {
+        if let Some((_, esc)) = chars.next() {
+          *consumed += esc.len_utf8();
+          end += esc.len_utf8();
+        }
+      }
+      '\'' | '"' => {
+        let quote = ch;
+        while let Some((j, q)) = chars.next() {
+          *consumed += q.len_utf8();
+          end = j + base + q.len_utf8();
+          if q == quote {
+            break;
+          }
+          if q == '\\' && quote == '"' && let Some((_, esc)) = chars.next() {
+            *consumed += esc.len_utf8();
+            end += esc.len_utf8();
+          }
+        }
+      }
+      '{' => {
+        let nested = scan_brace_group(chars, consumed, span, at);
+        end        = nested.range().end;
+        inner.push(nested);
+      }
+      ',' => {
+        close_item(&mut items, &mut inner, item_start, at);
+        item_start = at + 1;
+      }
+      '}' => {
+        close_item(&mut items, &mut inner, item_start, at);
+        return CtxTk::new(
+          Span::from_range(start..at + 1, span.source()),
+          CtxTkRule::Brace,
+          items,
+        );
+      }
+      _ => (),
+    }
+  }
+
+  close_item(&mut items, &mut inner, item_start, end);
+  CtxTk::new(
+    Span::from_range(start..end, span.source()),
+    CtxTkRule::Brace,
+    items,
+  )
+}
+
 fn get_subtoken(ctx: SubTokenCtx<'_, '_>) -> CtxTk {
   let (inner_consumed, inner) = scan_subspans(ctx.subspan_ctx, ctx.span);
   *ctx.consumed += inner_consumed;
@@ -1218,6 +1297,10 @@ fn scan_subspans(ctx: SubSpanCtx<'_, '_>, span: Span) -> (usize, Vec<CtxTk>) {
           }
           _ => unreachable!(),
         }
+      }
+      '{' if ctx.scan_ctx.contains(S::BRACE) => {
+        let start = i + span.range().start;
+        sub_tokens.push(scan_brace_group(ctx.chars, consumed, span, start));
       }
       '~' if ctx.scan_ctx.contains(S::TILDE) => {
         let span = Span::from_range(
@@ -2131,6 +2214,92 @@ mod tests {
     assert!(
       find(s, CtxTkRule::HistExp).is_none(),
       "HistExp should not appear inside single-quoted string"
+    );
+  }
+
+  // Brace: {a,b,c}
+
+  /// Depth-first collect of every sub-token matching `class`.
+  fn find_all<'a>(tk: &'a CtxTk, class: CtxTkRule, out: &mut Vec<&'a CtxTk>) {
+    if tk.class == class {
+      out.push(tk);
+    }
+    for sub in &tk.sub_tokens {
+      find_all(sub, class, out);
+    }
+  }
+
+  fn brace_items(src: &str) -> Vec<String> {
+    let tk      = parse_first(src);
+    let mut hit = vec![];
+    find_all(&tk, CtxTkRule::BraceItem, &mut hit);
+    hit
+      .into_iter()
+      .map(|t| span_str(t, src).to_string())
+      .collect()
+  }
+
+  #[test]
+  fn brace_group_spans_the_whole_group() {
+    let src = "foo{bar,baz}biz.txt";
+    let tk  = parse_first(src);
+    let b   = find(&tk, CtxTkRule::Brace).expect("Brace");
+    assert_eq!(span_str(b, src), "{bar,baz}");
+  }
+
+  #[test]
+  fn brace_items_split_on_commas() {
+    assert_eq!(brace_items("foo{bar,baz}biz.txt"), ["bar", "baz"]);
+  }
+
+  #[test]
+  fn brace_item_can_be_empty() {
+    assert_eq!(brace_items("foo{bar,}biz"), ["bar", ""]);
+  }
+
+  #[test]
+  fn brace_group_without_a_closer_still_scans() {
+    // Half-typed input is the normal case for completion.
+    let src = "foo{bar,bu";
+    let tk  = parse_first(src);
+    let b   = find(&tk, CtxTkRule::Brace).expect("Brace");
+    assert_eq!(span_str(b, src), "{bar,bu");
+    assert_eq!(brace_items(src), ["bar", "bu"]);
+  }
+
+  #[test]
+  fn brace_groups_nest() {
+    let src   = "a{b,{c,d}}e";
+    let items = brace_items(src);
+    // Outer items first, then the nested group's own items.
+    assert_eq!(items, ["b", "{c,d}", "c", "d"]);
+  }
+
+  #[test]
+  fn brace_item_keeps_an_escaped_comma_whole() {
+    assert_eq!(brace_items(r"x{a\,b,c}y"), [r"a\,b", "c"]);
+  }
+
+  #[test]
+  fn brace_item_keeps_a_quoted_comma_whole() {
+    assert_eq!(brace_items(r#"x{"a,b",c}y"#), [r#""a,b""#, "c"]);
+  }
+
+  #[test]
+  fn quoted_brace_is_not_a_group() {
+    let tk = parse_first(r#""foo{a,b}bar""#);
+    assert!(
+      find(&tk, CtxTkRule::Brace).is_none(),
+      "braces are literal inside double quotes"
+    );
+  }
+
+  #[test]
+  fn escaped_brace_is_not_a_group() {
+    let tk = parse_first(r"foo\{a,b}bar");
+    assert!(
+      find(&tk, CtxTkRule::Brace).is_none(),
+      "an escaped brace must not open a group"
     );
   }
 

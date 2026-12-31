@@ -1,6 +1,10 @@
 use crate::{
   HashSet,
-  expand::glob::{self, GlobOpts},
+  expand::{
+    brace,
+    glob::{self, GlobOpts},
+    markers,
+  },
   state::{paths, vars::ShStr},
   varstr,
 };
@@ -109,6 +113,17 @@ enum CompStrat {
   Files {
     path: String,
   },
+
+  /// brace group element
+  BraceItem {
+    word     : String,
+    item     : Range<usize>,
+    group    : Range<usize>,
+    word_span: Range<usize>,
+    slots    : usize,
+    siblings : Vec<String>,
+  },
+
   /// Semantic dead end, nothing can meaningfully go here. Suggest a `;` so
   /// the user can move on (e.g. inside or right after a closed subshell).
   Separator,
@@ -152,6 +167,9 @@ impl CompStrat {
     });
 
     if let Some(mut branch) = branch {
+      if let Some(res) = Self::from_brace_item(&branch, cursor_pos) {
+        return res;
+      }
       while let Some(node) = branch.pop() {
         let res = Self::from_leaf(node, cursor_pos);
         if res.0 == CompStrat::Null && !branch.is_empty() {
@@ -224,6 +242,8 @@ impl CompStrat {
 
       // Everything else inside a leaf means "no useful completion here".
       CtxTkRule::Comment
+      | CtxTkRule::Brace
+      | CtxTkRule::BraceItem
       | CtxTkRule::Subshell
       | CtxTkRule::Arithmetic
       | CtxTkRule::VarSub
@@ -251,6 +271,64 @@ impl CompStrat {
     (strat, leaf.range(), cursor_pos.unwrap_or(whole.len()))
   }
 
+  /// A `BraceItem` leaf replaces only its own segment, but its candidates come
+  /// from the word around it, so it needs both. `branch` runs from the
+  /// enclosing word down to the leaf, deepest last.
+  ///
+  /// The returned cursor is relative to the word, matching what
+  /// `complete_brace_item` indexes with.
+  fn from_brace_item(
+    branch: &[&CtxTk],
+    cursor_pos: usize,
+  ) -> Option<(Self, Range<usize>, usize)> {
+    let leaf = branch.last()?;
+    if !matches!(leaf.class(), CtxTkRule::BraceItem) {
+      return None;
+    }
+
+    // A scalar assignment's right-hand side is not brace expanded -- `f=a{b,c}d`
+    // stays literal, matching bash -- so completing an alternative there would
+    // be offering to build an expansion that never happens. Array literals do
+    // expand, and keep it.
+    if branch
+      .iter()
+      .any(|node| matches!(node.class(), CtxTkRule::AssignmentRight))
+    {
+      return None;
+    }
+
+    let group = branch.get(branch.len().checked_sub(2)?)?;
+    let word  = branch.first()?;
+    let base  = word.range().start;
+
+    let rebase = |r: Range<usize>| -> Option<Range<usize>> {
+      Some(r.start.checked_sub(base)?..r.end.checked_sub(base)?)
+    };
+
+    let siblings = group
+      .sub_tokens()
+      .iter()
+      .filter(|alt| alt.range() != leaf.range())
+      .map(|alt| alt.slice().to_str_lossy().into_owned())
+      .filter(|alt| !alt.is_empty())
+      .collect::<Vec<String>>();
+
+    Some((
+      Self::BraceItem {
+        word: word.slice().to_str_lossy().into_owned(),
+        item: rebase(leaf.range())?,
+        group: rebase(group.range())?,
+        word_span: word.range(),
+        slots: group.sub_tokens().len(),
+        siblings,
+      },
+
+      // start of leaf to end of group
+      leaf.range().start..group.range().end,
+      cursor_pos.saturating_sub(base),
+    ))
+  }
+
   /// Cursor is *past* `prev` (in whitespace or at end of input). The prefix
   /// is empty; what comes next depends on what we just finished.
   fn from_predecessor(prev: &CtxTk) -> Self {
@@ -272,6 +350,8 @@ impl CompStrat {
       | CtxTkRule::VarSub
       | CtxTkRule::Tilde
       | CtxTkRule::Glob
+      | CtxTkRule::Brace
+      | CtxTkRule::BraceItem
       | CtxTkRule::DoubleString
       | CtxTkRule::SingleString
       | CtxTkRule::DollarString
@@ -325,6 +405,9 @@ pub(crate) struct Candidate {
   desc   : Option<String>,
   id     : Option<usize>, // for stuff like history that cares about the original index
   chars  : Box<[char]>,   // for stuff like the fuzzy picker that wants to read this really fast
+  /// Where to leave the cursor inside `content`, as a byte offset, for
+  /// candidates that are not finished text. `None` leaves it at the end.
+  cursor : Option<usize>,
 }
 
 impl Eq for Candidate {}
@@ -449,7 +532,19 @@ impl Candidate {
       desc,
       id,
       chars,
+      cursor: None,
     }
+  }
+
+  /// Cursor position for in-word completions
+  pub(crate) fn with_cursor(mut self, at: usize) -> Self {
+    self.cursor = Some(at);
+    self
+  }
+
+  /// Byte offset the cursor should land on
+  pub(crate) fn cursor_offset(&self) -> usize {
+    self.cursor.unwrap_or(self.content.len())
   }
   pub(crate) fn is_match(&self, other: &str) -> bool {
     let ignore_case = shopt!(prompt.completion_ignore_case);
@@ -791,6 +886,244 @@ where
     })
     .collect()
 }
+
+/// Complete one alternative of a brace group against the filesystem.
+///
+/// The segment is swapped for a marker so the rest of the word, including any
+/// other brace groups, can be expanded normally; every expansion still holding
+/// the marker is one of ours and yields a concrete prefix and suffix. Globbing
+/// `prefix + segment* + suffix` and stripping those two back off recovers the
+/// text for this segment alone.
+///
+/// `item` is a range into `word`; `cursor` is absolute within `word`.
+fn complete_brace_item(
+  word: &str,
+  item: &Range<usize>,
+  group: &Range<usize>,
+  cursor: usize,
+  slots: usize,
+  siblings: &[String],
+) -> BraceCompletion {
+  let hole = markers::COMPLETION_HOLE.to_string();
+  let Some((head, tail)) = word.get(..group.start).zip(word.get(group.end..)) else {
+    return BraceCompletion::none(item.end);
+  };
+  let Some(segment) = word.get(item.clone()) else {
+    return BraceCompletion::none(item.end);
+  };
+
+  // Nothing after the group means nothing anchors the end of the match, so a
+  // boundary has to be derived and the factored tail written out past the
+  // closer. That makes the group's own closer and any later alternatives part
+  // of what gets replaced; otherwise only this alternative is touched.
+  let factored    = tail.is_empty();
+  let replace_end = if factored { group.end } else { item.end };
+  let between     = if factored {
+    word
+      .get(item.end..group.end)
+      .map_or("", |mid| mid.strip_suffix('}').unwrap_or(mid))
+  } else {
+    ""
+  };
+
+  let at = cursor.saturating_sub(item.start).min(segment.len());
+  let (seg_pre, seg_post) = if shopt!(prompt.completion_in_word) && word.is_char_boundary(cursor) {
+    segment.split_at(at)
+  } else {
+    (segment, "")
+  };
+
+  // Only the alternative itself is replaced, so the text around the group stays
+  // in the buffer verbatim and is expanded here purely to match against. That
+  // makes this simpler than `with_expanded_prefix`, which has to splice the
+  // literal form back over its candidates. Each half of the alternative is
+  // unescaped after the split, so no literal-to-expanded index mapping is
+  // needed either.
+  let seg_pre  = unescape_for_completion(seg_pre);
+  let seg_post = unescape_for_completion(seg_post);
+
+  let first_alt = slots <= 1;
+
+  // Stand the marker in for the entire group, closer and all. The group's own
+  // alternatives are irrelevant to the text around it, and replacing the whole
+  // thing keeps the braces balanced wherever the item sits; first, last or
+  // in the middle, nested or not. Any *other* group in the word still expands,
+  // which is what gives each branch its own concrete prefix and suffix.
+  let probe = format!("{head}{hole}{tail}");
+
+  let expanded_siblings = siblings
+    .iter()
+    .map(|sib| unescape_for_completion(sib))
+    .collect::<Vec<String>>();
+  let match_siblings: HashSet<&str> = expanded_siblings.iter().map(String::as_str).collect();
+  let siblings: HashSet<&str> = siblings.iter().map(String::as_str).collect();
+  let opts = GlobOpts::new()
+    .no_case(shopt!(prompt.completion_ignore_case))
+    .null_glob(true);
+
+  let mut seen = HashSet::default();
+  let mut out  = vec![];
+
+  for shape in brace::expand_braces_full(None, probe.as_bytes()) {
+    let shape = shape.to_str_lossy();
+    let Some((pre, post)) = shape.split_once(hole.as_str()) else {
+      continue;
+    };
+    let pre  = unescape_for_completion(pre);
+    let post = unescape_for_completion(post);
+    let (pre, post) = (pre.as_str(), post.as_str());
+
+    let suffixes = if !factored {
+      HashSet::default()
+    } else if first_alt {
+      HashSet::from_iter([pool_suffix(pre, opts)])
+    } else {
+      group_suffixes(pre, &match_siblings, opts)
+    };
+
+    let pat = format!("{pre}{seg_pre}*{seg_post}{post}");
+
+    for hit in glob::expand_glob_with(pat.as_bytes(), opts) {
+      let hit = String::from_utf8_lossy(&hit).into_owned();
+      let Some(body) = hit.strip_prefix(pre).and_then(|m| m.strip_suffix(post)) else {
+        continue;
+      };
+
+      let (found, trailing) = split_group_suffix(body, &seg_pre, &suffixes);
+
+      // Offering an alternative the group already lists is never useful.
+      if siblings.contains(found) {
+        continue;
+      }
+
+      // The first alternative gets a comma, to continue the group
+      let comma   = if first_alt { "," } else { "" };
+      let content = if factored {
+        format!("{found}{comma}{between}}}{trailing}")
+      } else {
+        format!("{found}{comma}")
+      };
+      if !seen.insert(content.clone()) {
+        continue;
+      }
+
+      // Park the cursor just past this alternative's own text, inside the
+      // group, so another one can be typed without moving back in. For the
+      // first alternative that is past the comma just added; otherwise it is
+      // directly after the completed text, and the user types their own comma
+      // -- adding one here would leave an empty alternative behind if they
+      // stopped, which would expand to a path that does not exist.
+      let caret = found.len() + usize::from(first_alt);
+      out.push(Candidate::from(content.as_str()).with_cursor(caret));
+    }
+  }
+
+  BraceCompletion {
+    candidates: out,
+    replace_end,
+  }
+}
+
+/// A brace-segment completion, plus how much of the word its candidates stand
+/// in for: just this alternative, or through the end of the group when a tail
+/// had to be factored out past the closer.
+struct BraceCompletion {
+  candidates : Vec<Candidate>,
+  replace_end: usize,
+}
+
+impl BraceCompletion {
+  fn none(replace_end: usize) -> Self {
+    Self {
+      candidates: vec![],
+      replace_end,
+    }
+  }
+}
+
+/// Longest suffix shared by every plausible alternative under `head`.
+fn pool_suffix(head: &str, opts: GlobOpts) -> String {
+  let hits = glob::expand_glob_with(format!("{head}*").as_bytes(), opts);
+  let pool = hits
+    .iter()
+    .filter_map(|hit| {
+      String::from_utf8_lossy(hit)
+        .get(head.len()..)
+        .filter(|rest| !rest.is_empty())
+        .map(str::to_string)
+    })
+    .collect::<Vec<String>>();
+
+  let Some(first) = pool.first() else {
+    return String::new();
+  };
+
+  let mut shared = 0;
+  while pool.iter().all(|entry| {
+    entry.len() > shared
+      && entry.as_bytes()[entry.len() - 1 - shared] == first.as_bytes()[first.len() - 1 - shared]
+  }) {
+    shared += 1;
+  }
+
+  first[first.len() - shared..].to_string()
+}
+
+/// Suffixes that keep every alternative already in the group resolving.
+fn group_suffixes(head: &str, siblings: &HashSet<&str>, opts: GlobOpts) -> HashSet<String> {
+  let mut common: Option<HashSet<String>> = None;
+
+  for sib in siblings {
+    let cut  = head.len() + sib.len();
+    let hits = glob::expand_glob_with(format!("{head}{sib}*").as_bytes(), opts);
+    let set  = hits
+      .iter()
+      .filter_map(|hit| {
+        String::from_utf8_lossy(hit)
+          .get(cut..)
+          .filter(|rest| !rest.is_empty())
+          .map(str::to_string)
+      })
+      .collect::<HashSet<String>>();
+
+    if set.is_empty() {
+      continue;
+    }
+    common = Some(match common {
+      Some(prev) => prev.intersection(&set).cloned().collect(),
+      None => set,
+    });
+  }
+
+  common.unwrap_or_default()
+}
+
+/// Split a match's text into the part that becomes this segment and the part
+/// that belongs after the group, using the longest shared suffix that leaves a
+/// segment still beginning with what the user typed.
+///
+/// With no usable suffix the whole thing is the segment, which is all an
+/// unconstrained group can offer.
+fn split_group_suffix<'b>(
+  body: &'b str,
+  typed: &str,
+  suffixes: &HashSet<String>,
+) -> (&'b str, &'b str) {
+  let best = suffixes
+    .iter()
+    .filter(|suffix| {
+      body.len() > suffix.len()
+        && body.ends_with(suffix.as_str())
+        && body[..body.len() - suffix.len()].starts_with(typed)
+    })
+    .max_by_key(|suffix| suffix.len());
+
+  match best {
+    Some(suffix) => body.split_at(body.len() - suffix.len()),
+    None => (body, ""),
+  }
+}
+
 
 /// Glob filesystem paths starting with `path`. Expects `path` to be
 /// pre-expanded; callers route through `with_expanded_prefix` for that.
@@ -1613,6 +1946,36 @@ impl SimpleCompleter {
           CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_dirs))
         } else {
           CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_path))
+        }
+      }
+      CompStrat::BraceItem {
+        word,
+        item,
+        group,
+        word_span,
+        slots,
+        siblings,
+      } => {
+        let done = complete_brace_item(&word, &item, &group, leaf_cursor_pos, slots, &siblings);
+        let candidates = done.candidates;
+
+        // `resolve` widens the span to the end of the group; narrow it back
+        // when the candidates only stand in for this one alternative.
+        self.token_span.1 = word_span.start + done.replace_end;
+
+        if candidates.is_empty() {
+          // Nothing matched as a brace group, so the braces are most likely
+          // literal text (`foo{bar}baz` is a literal name in shell). Complete
+          // the word as a path instead, which means widening the replacement
+          // back out to the whole word.
+          self.token_span = (word_span.start, word_span.end);
+          CompResult::from_candidates(with_expanded_prefix(
+            &word,
+            leaf_cursor_pos,
+            complete_path,
+          ))
+        } else {
+          CompResult::from_candidates(candidates)
         }
       }
       CompStrat::Separator => CompResult::Exact {

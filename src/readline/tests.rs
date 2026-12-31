@@ -254,6 +254,14 @@ vi_test! {
   indent_cursor_pos        : "echo foo"                     => ">>"                  => "\techo foo", 1;
   join_indent_lines        : "echo foo\n\t\techo bar"       => "J"                   => "echo foo echo bar", 8;
   cw_stays_on_line         : "echo foo\necho bar"           => "wcw"                 => "echo \necho bar", 5;
+  // Brace expansion applies per word: expanding the whole line at once used to
+  // duplicate every word without braces in it.
+  ex_expand_brace          : "echo foo{a,b}bar"             => ":expand\r"           => "echo fooabar foobbar", 19;
+  ex_expand_brace_bang     : "echo foo{a,b}bar"             => ":expand!\r"          => "echo fooabar foobbar", 19;
+  ex_expand_brace_range    : "ls {1..3}"                    => ":expand\r"           => "ls 1 2 3", 7;
+  ex_expand_brace_quoted   : "echo \"q q\" {a,b}"            => ":expand\r"           => "echo \"q q\" a b", 13;
+  // No braces: expanded in one piece, so internal spacing survives.
+  ex_expand_keeps_spacing  : "echo   spaced   out"          => ":expand\r"           => "echo   spaced   out", 18;
   ex_sub_simple            : "echo foo\necho bar"           => ":%s/foo/bar/\r"      => "echo bar\necho bar", 0;
   ex_sub_no_trailing_delim : "color me"                     => ":s/color/social\r"  => "social me", 0;
   ex_sub_percent_no_trail  : "color\ncolor"                 => ":%s/color/social\r" => "social\nsocial", 0;

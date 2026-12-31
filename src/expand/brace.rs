@@ -62,7 +62,7 @@ fn has_braces(span: Option<Span>, s: &[u8]) -> bool {
 
 /// Expand braces in a string, zsh-style: one level per call, loop until  done.
 /// Returns a Vec of expanded strings.
-pub(super) fn expand_braces_full(span: Option<Span>, input: &[u8]) -> Vec<ShStr> {
+pub(crate) fn expand_braces_full(span: Option<Span>, input: &[u8]) -> Vec<ShStr> {
   if !input.contains(&b'{') {
     return vec![input.into()];
   }

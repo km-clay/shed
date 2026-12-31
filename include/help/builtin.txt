@@ -4970,7 +4970,7 @@ SHOPT                                            *builtin-shopt* *shopt*
 
     `comp_limit`              max completion candidates shown
     `completion_ignore_case`  case-insensitive tab completion
-    `completion_in_word`      tab-complete with the cursor inside a word
+    `completion_in_word`      match both sides of the cursor in a filename
     `expand_aliases`          fish-style alias expansion on the prompt
     `leader`                  leader key sequence for keymap bindings
     `idle_timeout`            idle seconds before firing `on-idle-timeout` autocmds (0=off)

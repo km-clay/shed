@@ -754,8 +754,9 @@ pub(crate) struct ShOptPrompt {
   #[default(false)]
   pub completion_ignore_case: bool,
 
-  /// Tab completion with the cursor inside a word matches the text on both
-  /// sides of it, instead of treating the whole word as a prefix
+  /// Filename and directory completion with the cursor inside a word matches
+  /// the text on both sides of it, instead of treating the whole word as a
+  /// prefix. Command, builtin and variable completion are unaffected.
   #[default(true)]
   pub completion_in_word: bool,
 

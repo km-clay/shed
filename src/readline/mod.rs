@@ -921,7 +921,7 @@ impl ShedLine {
       CompResponse::Accept(candidate) => {
         let comp       = self.completer.as_ref().unwrap();
         let span_start = comp.token_span().0;
-        let new_cursor = span_start + candidate.len();
+        let new_cursor = span_start + candidate.cursor_offset();
         let line       = comp.get_completed_line(&candidate);
         self.core.focused_editor().set_buffer(&line);
         self.core.focused_editor().set_cursor_from_flat(new_cursor);
@@ -952,7 +952,7 @@ impl ShedLine {
         // but DON'T dismiss the completer. The user is still cycling.
         let comp       = self.completer.as_ref().unwrap();
         let span_start = comp.token_span().0;
-        let new_cursor = span_start + candidate.len();
+        let new_cursor = span_start + candidate.cursor_offset();
         let line       = comp.get_completed_line(&candidate);
         self.core.focused_editor().set_buffer(&line);
         self.core.focused_editor().set_cursor_from_flat(new_cursor);
@@ -1360,7 +1360,7 @@ impl ShedLine {
       || autocmd!(OnCompletionSelect),
     );
 
-    let new_cursor = comp.token_span().0 + cand.len();
+    let new_cursor = comp.token_span().0 + cand.cursor_offset();
     self.core.focused_editor().set_buffer(line);
     self.core.focused_editor().set_cursor_from_flat(new_cursor);
 

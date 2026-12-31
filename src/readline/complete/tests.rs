@@ -808,6 +808,7 @@ fn prefix_of(strat: &CompStrat) -> &str {
     | CompStrat::Builtin { prefix }
     | CompStrat::Command { prefix } => prefix,
     CompStrat::Argument { path } | CompStrat::Files { path } => path,
+    CompStrat::BraceItem { word, item, .. } => &word[item.clone()],
     CompStrat::Separator | CompStrat::Null => "",
   }
 }
@@ -2048,6 +2049,41 @@ fn tab_with_cursor_back(dir: &str, build: impl FnOnce(&Path), line: &str, left: 
   result
 }
 
+/// As `tab_with_cursor_back`, but renders the cursor position in the result as
+/// a `|`, so tests can pin where the caret lands and not just the text.
+fn tab_showing_cursor(dir: &str, build: impl FnOnce(&Path), line: &str, left: usize) -> String {
+  let tmp  = std::env::temp_dir().join(dir);
+  let _    = std::fs::create_dir_all(&tmp);
+  build(&tmp);
+
+  let prev = std::env::current_dir().ok();
+  std::env::set_current_dir(&tmp).unwrap();
+
+  let marked = {
+    let (mut vi, _g) = test_vi("");
+    let mut input    = line.as_bytes().to_vec();
+    for _ in 0..left {
+      input.extend_from_slice(b"\x1b[D");
+    }
+    input.push(b'\t');
+
+    Shed::term_mut(|t| t.feed_bytes(&input));
+    let keys = Shed::term_mut(Terminal::drain_keys);
+    let _    = vi.process_input(keys);
+
+    let text = vi.core.editor.to_string();
+    let at   = vi.core.editor.cursor_to_flat().min(text.len());
+    format!("{}|{}", &text[..at], &text[at..])
+  };
+
+  if let Some(prev) = prev {
+    std::env::set_current_dir(prev).ok();
+  }
+  std::fs::remove_dir_all(&tmp).ok();
+
+  marked
+}
+
 #[test]
 fn tab_completes_with_cursor_inside_the_word() {
   // `echo foo|biz.txt` -- the text after the cursor has to take part in the
@@ -2093,6 +2129,440 @@ fn tab_completes_directory_with_cursor_inside_the_word() {
     3,
   );
   assert_eq!(line, "cd mysubdir/");
+}
+
+// ===================== Brace segment completion ==========================
+
+fn brace_fixture(d: &Path) {
+  for name in [
+    "foobarbiz.txt",
+    "foobazbiz.txt",
+    "foobuzzbiz.txt",
+    "foobozbiz.txt",
+  ] {
+    std::fs::write(d.join(name), "").unwrap();
+  }
+}
+
+#[test]
+fn tab_completes_a_brace_segment() {
+  // `foo{bar,bu|}biz.txt` -- only the `bu` segment is replaced, and the match
+  // comes from reverse-mapping `foobuzzbiz.txt` back onto it.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_seg",
+    brace_fixture,
+    "echo foo{bar,bu}biz.txt",
+    8,
+  );
+  assert_eq!(line, "echo foo{bar,buzz}biz.txt");
+}
+
+#[test]
+fn tab_completes_an_unterminated_brace_segment() {
+  // Half-typed, with nothing after the group to anchor the match. The boundary
+  // comes from the alternatives already in the group: `bar` only resolves if
+  // `biz.txt` follows the group, so that is factored out of the segment and
+  // the group is closed in front of it.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_open",
+    brace_fixture,
+    "echo foo{bar,bu",
+    0,
+  );
+  assert_eq!(line, "echo foo{bar,buzz}biz.txt");
+}
+
+#[test]
+fn tab_unterminated_brace_keeps_every_alternative_resolving() {
+  // No suffix can be factored out here: `foob` names no file whatever follows
+  // the group, so splitting one off would leave the `b` alternative dangling.
+  // Falling back to the whole remainder is the only honest answer.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_nosuffix",
+    brace_fixture,
+    "echo foo{b,bu",
+    0,
+  );
+  assert_eq!(line, "echo foo{b,buzzbiz.txt}");
+}
+
+#[test]
+fn tab_unterminated_brace_with_unmatched_sibling_does_not_factor() {
+  // An alternative that matches nothing constrains nothing.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_nomatch",
+    brace_fixture,
+    "echo foo{nope,bu",
+    0,
+  );
+  assert_eq!(line, "echo foo{nope,buzzbiz.txt}");
+}
+
+#[test]
+fn tab_unterminated_brace_factors_across_several_alternatives() {
+  let line = tab_with_cursor_back(
+    "shed_test_brace_multi",
+    brace_fixture,
+    "echo foo{bar,baz,bu",
+    0,
+  );
+  assert_eq!(line, "echo foo{bar,baz,buzz}biz.txt");
+}
+
+#[test]
+fn tab_brace_segment_excludes_siblings() {
+  // `foo{bar,b|}biz.txt` matches bar/baz/buzz/boz on disk, but `bar` is
+  // already an alternative of this group, so it must not be offered back.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_sib",
+    brace_fixture,
+    "echo foo{bar,b}biz.txt",
+    8,
+  );
+  assert!(
+    !line.contains("{bar,bar}"),
+    "a sibling alternative must not be offered: {line:?}"
+  );
+}
+
+#[test]
+fn tab_brace_segment_leaves_the_rest_of_the_word_alone() {
+  // The suffix after the group is part of the match but must survive verbatim.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_tail",
+    brace_fixture,
+    "echo foo{bar,buz}biz.txt",
+    8,
+  );
+  assert_eq!(line, "echo foo{bar,buzz}biz.txt");
+}
+
+#[test]
+fn tab_brace_segment_strategy_targets_the_segment_and_closer() {
+  // What `resolve` hands back, before `complete` narrows it: the span reaches
+  // the end of the group so a factored tail can be written past the closer.
+  // Where nothing is factored it is narrowed back to the alternative alone.
+  let (strat, span) = dispatch("echo foo{bar,bu}biz.txt", 14);
+  assert!(matches!(strat, CompStrat::BraceItem { .. }), "{strat:?}");
+  assert_eq!(&"echo foo{bar,bu}biz.txt"[span.0..span.1], "bu}");
+}
+
+#[test]
+fn tab_brace_segment_offers_directory_alternatives() {
+  // Directory alternatives have no shared tail to factor, so the group just
+  // closes. Note there is no trailing slash here, unlike plain dir completion.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_dirs",
+    |d| {
+      for name in ["build-linux", "build-darwin", "build-windows"] {
+        std::fs::create_dir_all(d.join(name)).unwrap();
+      }
+    },
+    "echo build-{linux,dar",
+    0,
+  );
+  assert_eq!(line, "echo build-{linux,darwin}");
+}
+
+#[test]
+fn tab_brace_segment_stops_at_a_path_component() {
+  // `pkg/core*` does not descend, so `/mod.rs` never shows up as a shared
+  // remainder and the segment stays within the one path component.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_path",
+    |d| {
+      for name in ["core", "util", "render"] {
+        std::fs::create_dir_all(d.join("pkg").join(name)).unwrap();
+        std::fs::write(d.join("pkg").join(name).join("mod.rs"), "").unwrap();
+      }
+    },
+    "echo pkg/{core,ut",
+    0,
+  );
+  assert_eq!(line, "echo pkg/{core,util}");
+}
+
+#[test]
+fn tab_completes_the_first_brace_alternative() {
+  // `app.{d` -- no sibling yet, so the boundary comes from what every
+  // candidate under `app.` shares, and the group opens a slot for the next
+  // alternative with the cursor waiting in it.
+  let line = tab_showing_cursor(
+    "shed_test_brace_first",
+    |d| {
+      for name in ["app.debug.log", "app.release.log", "app.profile.log"] {
+        std::fs::write(d.join(name), "").unwrap();
+      }
+    },
+    "echo app.{d",
+    0,
+  );
+  assert_eq!(line, "echo app.{debug,|}.log");
+}
+
+#[test]
+fn tab_first_brace_alternative_without_a_shared_suffix() {
+  // Nothing is shared across the pool, so there is no tail to factor out; the
+  // group still closes with the slot ready.
+  let line = tab_showing_cursor(
+    "shed_test_brace_first_bare",
+    |d| {
+      std::fs::write(d.join("solo-alpha"), "").unwrap();
+      std::fs::write(d.join("solo-beta.tar.gz"), "").unwrap();
+      std::fs::write(d.join("solo-gamma.zip"), "").unwrap();
+    },
+    "echo solo-{a",
+    0,
+  );
+  assert_eq!(line, "echo solo-{alpha,|}");
+}
+
+#[test]
+fn tab_literal_braces_still_complete_as_a_path() {
+  // A closed comma-less group can be a real filename (`foo{bar}baz` is
+  // literal in shell). Nothing matches it as a group, so the completer falls
+  // back to the word and the whole name is offered.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_literal",
+    |d| std::fs::write(d.join("foo{bar}baz.txt"), "").unwrap(),
+    "echo foo{bar}baz",
+    0,
+  );
+  assert_eq!(line, "echo foo{bar}baz.txt");
+}
+
+/// The candidate contents a completion offers, plus the span it would replace.
+fn brace_candidates(
+  dir: &str,
+  build: impl FnOnce(&Path),
+  line: &str,
+  cursor: usize,
+) -> (Vec<String>, (usize, usize)) {
+  let tmp = std::env::temp_dir().join(dir);
+  let _   = std::fs::create_dir_all(&tmp);
+  build(&tmp);
+
+  let prev = std::env::current_dir().ok();
+  std::env::set_current_dir(&tmp).unwrap();
+
+  let found = {
+    let     _g   = TestGuard::new();
+    let mut comp = SimpleCompleter::default();
+    let     got  = comp.get_candidates(line, cursor, super::CompSource::Shell);
+
+    let mut names = match got {
+      Ok(CompResult::Many { candidates }) => candidates
+        .iter()
+        .map(|c| c.content().to_string())
+        .collect::<Vec<_>>(),
+      Ok(CompResult::Exact { result } | CompResult::CommonPrefix { result }) => {
+        vec![result.content().to_string()]
+      }
+      _ => vec![],
+    };
+    names.sort();
+    (names, comp.token_span)
+  };
+
+  if let Some(prev) = prev {
+    std::env::set_current_dir(prev).ok();
+  }
+  std::fs::remove_dir_all(&tmp).ok();
+
+  found
+}
+
+#[test]
+fn tab_completes_an_empty_autoclosed_brace_group() {
+  // What an autoclosing delimiter keybind leaves behind: `foo{|}`. The group
+  // is closed and empty, so the boundary comes from the pool under the head.
+  //
+  // An empty slot has no typed prefix, so every candidate under the head
+  // matches and this is a menu rather than a single insertion. The span takes
+  // in the existing `}`, which each candidate re-emits before its tail.
+  let (names, span) = brace_candidates(
+    "shed_test_brace_autoclose_empty",
+    brace_fixture,
+    "echo foo{}",
+    9,
+  );
+  assert_eq!(
+    names,
+    ["bar,}biz.txt", "baz,}biz.txt", "boz,}biz.txt", "buzz,}biz.txt"]
+  );
+  assert_eq!(span, (9, 10), "the closer must be inside the replaced span");
+}
+
+#[test]
+fn tab_completes_a_typed_autoclosed_brace_group() {
+  // Same, after typing into the slot: `app.{d|}`.
+  let line = tab_showing_cursor(
+    "shed_test_brace_autoclose_typed",
+    |d| {
+      for name in ["app.debug.log", "app.release.log", "app.profile.log"] {
+        std::fs::write(d.join(name), "").unwrap();
+      }
+    },
+    "echo app.{d}",
+    1,
+  );
+  assert_eq!(line, "echo app.{debug,|}.log");
+}
+
+#[test]
+fn tab_completes_a_second_alternative_in_a_closed_group() {
+  // A closed group that already has an alternative, with nothing after it --
+  // the other shape autoclose produces once you have typed a comma.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_autoclose_second",
+    brace_fixture,
+    "echo foo{bar,bu}",
+    1,
+  );
+  assert_eq!(line, "echo foo{bar,buzz}biz.txt");
+}
+
+fn nested_fixture(d: &Path) {
+  for name in ["abe", "ace", "adze", "adqe", "aze"] {
+    std::fs::write(d.join(name), "").unwrap();
+  }
+}
+
+#[test]
+fn tab_completes_a_non_last_alternative() {
+  // Regression: the probe used to append a closer that only balanced when the
+  // item was the group's last, so any earlier alternative matched nothing.
+  let line = tab_with_cursor_back(
+    "shed_test_brace_nonlast",
+    brace_fixture,
+    "echo foo{bar,buzz}biz.txt",
+    13,
+  );
+  assert_eq!(line, "echo foo{bar,buzz}biz.txt");
+
+  // And one that actually changes, so the assertion above is not vacuous.
+  let (names, span) = brace_candidates(
+    "shed_test_brace_nonlast2",
+    brace_fixture,
+    "echo foo{ba,buzz}biz.txt",
+    11,
+  );
+  assert_eq!(names, ["bar", "baz"]);
+  assert_eq!(
+    span,
+    (9, 11),
+    "only this alternative is replaced; the later ones must survive"
+  );
+}
+
+#[test]
+fn tab_completes_an_alternative_in_a_nested_group() {
+  // The context tree already nests, so a nested alternative is just a deeper
+  // leaf; the probe swaps the whole inner group for the marker.
+  let (names, span) = brace_candidates(
+    "shed_test_brace_nested_inner",
+    nested_fixture,
+    "echo a{b,{c,d}}e",
+    13,
+  );
+  assert_eq!(names, ["dq", "dz"]);
+  assert_eq!(span, (12, 13), "only the inner alternative is replaced");
+}
+
+#[test]
+fn tab_nested_sibling_set_comes_from_the_token_tree() {
+  // The outer group's alternatives are `b` and `{c,d}`. Reading them off the
+  // tokens keeps the nested group whole, where a string scan for commas used
+  // to split it into `{c` and `d`.
+  let (names, _) = brace_candidates(
+    "shed_test_brace_nested_outer",
+    nested_fixture,
+    "echo a{b,{c,d}}e",
+    8,
+  );
+  // `abe` exists, so `b` itself is the only match, and it is this very
+  // alternative rather than a sibling, so it is still offered.
+  assert_eq!(names, ["b"]);
+}
+
+#[test]
+fn tab_brace_in_a_scalar_assignment_is_not_a_group() {
+  // `f=a{b,c}d` stays literal in shed, as in bash, so completing an
+  // alternative on the right-hand side would build an expansion that never
+  // happens.
+  let (strat, _) = dispatch("x={a,b", 6);
+  assert!(
+    !matches!(strat, CompStrat::BraceItem { .. }),
+    "a scalar assignment RHS is not brace expanded: {strat:?}"
+  );
+}
+
+#[test]
+fn tab_brace_in_an_array_literal_is_a_group() {
+  // Counter-test: array literals *are* brace expanded, so they keep it.
+  let (strat, _) = dispatch("arr=({a,b", 9);
+  assert!(
+    matches!(strat, CompStrat::BraceItem { .. }),
+    "an array literal is brace expanded: {strat:?}"
+  );
+}
+
+#[test]
+fn tab_brace_segment_expands_vars_in_the_path() {
+  // Only the alternative is replaced, so the text around the group is
+  // expanded purely to match against -- `$PWD/{ze,zo` has to glob the real
+  // directory, not the literal text.
+  let (names, span) = brace_candidates(
+    "shed_test_brace_var",
+    |d| {
+      for name in ["zebra.txt", "zonk.txt"] {
+        std::fs::write(d.join(name), "").unwrap();
+      }
+    },
+    "echo $PWD/{ze,zo",
+    16,
+  );
+  assert_eq!(names, ["zonk.txt}"]);
+  assert_eq!(span, (14, 16), "the literal `$PWD/` stays in the buffer");
+}
+
+#[test]
+fn tab_brace_caret_lands_inside_the_group() {
+  // Factored: the content closes the group and writes the tail, so without
+  // placing the caret it would land past `biz.txt` and another alternative
+  // could not be typed without moving back in.
+  let line = tab_showing_cursor(
+    "shed_test_brace_caret_factored",
+    brace_fixture,
+    "echo foo{bar,bu",
+    0,
+  );
+  assert_eq!(line, "echo foo{bar,buzz|}biz.txt");
+}
+
+#[test]
+fn tab_brace_caret_after_a_plain_replacement() {
+  // Not factored: the content is just the alternative, so the caret is
+  // already inside the group.
+  let line = tab_showing_cursor(
+    "shed_test_brace_caret_plain",
+    brace_fixture,
+    "echo foo{bar,bu}biz.txt",
+    8,
+  );
+  assert_eq!(line, "echo foo{bar,buzz|}biz.txt");
+}
+
+#[test]
+fn tab_brace_caret_for_a_non_last_alternative() {
+  // The caret sits after this alternative, before the comma that follows.
+  let line = tab_showing_cursor(
+    "shed_test_brace_caret_nonlast",
+    brace_fixture,
+    "echo foo{bo,buzz}biz.txt",
+    13,
+  );
+  assert_eq!(line, "echo foo{boz|,buzz}biz.txt");
 }
 
 // ===================== expanded_cursor =====================

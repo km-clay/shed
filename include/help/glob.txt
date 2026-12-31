@@ -104,6 +104,38 @@ names. If no files match, the pattern is left unchanged.
 
       ```echo {a,b{1..3},c}      # prints: a b1 b2 b3 c```
 
+  `{a,b}` completion                          *brace-completion*
+
+      Pressing <Tab> with the cursor inside a brace alternative completes
+      that alternative alone, against files the whole word could expand to.
+      The rest of the word, and the group's other alternatives, are left
+      exactly as they are.
+
+      Example, in a directory holding `foobarbiz.txt` and `foobuzzbiz.txt`:
+        ```echo foo{bar,bu}biz.txt   # <Tab> on `bu` -> foo{bar,buzz}biz.txt```
+
+      When nothing follows the group there is no text to anchor the end of
+      the match, so the tail shared by the group's alternatives is factored
+      out and the group is closed in front of it. Every alternative is kept
+      resolvable: if no tail can be factored without leaving one of them
+      dangling, the match is taken whole instead.
+
+      Example:
+        ```echo foo{bar,bu        # <Tab> -> foo{bar,buzz}biz.txt```
+        ```echo foo{b,bu          # <Tab> -> foo{b,buzzbiz.txt}```
+
+      Completing the only alternative in a group appends a comma and leaves
+      the cursor in the empty slot after it, ready for the next one. The
+      boundary comes from what every candidate under the group shares.
+
+      Example, with `app.debug.log` and `app.release.log` present:
+        ```echo app.{d            # <Tab> -> app.{debug,}.log```
+
+      This works whether or not the group is closed, so it cooperates with a
+      keybind that auto-closes brace pairs, and it works at any depth of
+      nesting. `prompt.completion_ignore_case` and
+      `prompt.completion_in_word` both apply; see |opt-comp-in-word|.
+
 ==============================================================================
 4. Quoting and Escaping                        *glob-quoting*
 

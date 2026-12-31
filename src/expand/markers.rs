@@ -18,6 +18,11 @@ pub(crate) const KEYWORD_2: Marker = '\u{fde0}';
 /// Reset to default styling for help/syntax highlighting.
 pub(crate) const RESET: Marker = '\u{fdda}';
 
+/// Stands in for the brace-expansion segment being completed, so the
+/// surrounding word can be expanded and the match reverse-mapped back onto
+/// that one segment. A noncharacter, so it cannot occur in a real filename.
+pub(crate) const COMPLETION_HOLE: Marker = '\u{fdd1}';
+
 #[cfg(test)]
 pub(crate) fn strip_markers(str: &str) -> String {
   let mut out = str.to_string();

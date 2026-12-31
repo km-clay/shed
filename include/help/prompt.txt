@@ -252,11 +252,17 @@ right-aligned prompt).
 
   `prompt.completion_in_word`                  *opt-comp-in-word*
 
-      Tab completion with the cursor inside a word matches the text on
-      both sides of it, so with the cursor between `foo` and `biz.txt`
-      a file named `foobarbiz.txt` completes. With this off the whole
-      word is treated as a prefix, and a word with text after the
-      cursor will usually match nothing. Default: true.
+      Filename and directory completion with the cursor inside a word
+      matches the text on both sides of it, so with the cursor between
+      `foo` and `biz.txt` a file named `foobarbiz.txt` completes. With
+      this off the whole word is treated as a prefix, and a word with
+      text after the cursor will usually match nothing. Default: true.
+
+      This applies to filenames and directories only. Command, builtin
+      and variable completion always match the text before the cursor
+      and replace the whole word, whatever this is set to.
+
+      Also applies inside a brace alternative; see |brace-completion|.
 
   `prompt.expand_aliases`                      *opt-expand-aliases*
 
