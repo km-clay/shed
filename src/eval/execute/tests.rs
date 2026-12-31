@@ -986,6 +986,21 @@ fn assign_plus_eq_on_undefined_var_uses_empty_string() {
 // ─── Compound ops on arrays ─────────────────────────────────────────
 
 #[test]
+fn array_literal_body_is_a_word_list_not_commands() {
+  // The body of `name=( ... )` is re-lexed on its own, so it must start in
+  // word context: a leading brace word used to open a brace group and fail
+  // with "Unclosed brace group", and keywords stay plain words throughout.
+  let guard = TestGuard::new();
+  test_input(r#"a=( {1,2} ); printf '[%s]' "${a[@]}""#).unwrap();
+  test_input(r#"b=( if then fi ); printf '[%s]' "${b[@]}""#).unwrap();
+  test_input(r#"c=( x {1,2} ); printf '[%s]' "${c[@]}""#).unwrap();
+  assert_eq!(
+    guard.read_output(),
+    "[1][2][if][then][fi][x][1][2]"
+  );
+}
+
+#[test]
 fn assign_plus_eq_on_array_appends_scalar() {
   let g = TestGuard::new();
   test_input("arr=(a b c); arr+=d; echo ${arr[3]}").unwrap();

@@ -613,7 +613,15 @@ mod end_to_end {
       => "[fooabar][foobbar]";
     array_literal_gets_one_element_each : r#"d=( foo{a,b}bar ); printf '[%s]' "${d[@]}""#
       => "[fooabar][foobbar]";
-    array_literal_counts_alternatives   : r#"d=( n{1..5} ); printf '%s' "${#d}""#  => "5";
+    array_literal_counts_alternatives   : r#"d=( {1..5} ); printf '%s' "${#d}""#   => "5";
+    // The array body is re-lexed as a word list, so a leading `{` is a brace
+    // word and not a brace group (it used to be "Unclosed brace group").
+    array_literal_leading_brace         : r#"d=( {1,2} ); printf '[%s]' "${d[@]}""#
+      => "[1][2]";
+    array_literal_two_brace_groups      : r#"d=( {1,2} {3,4} ); printf '[%s]' "${d[@]}""#
+      => "[1][2][3][4]";
+    array_literal_leading_crossproduct  : r#"d=( {a,b}{1,2} ); printf '[%s]' "${d[@]}""#
+      => "[a1][a2][b1][b2]";
     builtin_args_are_separate_words     : r#"push e foo{a,b}bar; printf '[%s]' "${e[@]}""#
       => "[fooabar][foobbar]";
 

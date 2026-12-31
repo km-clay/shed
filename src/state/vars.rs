@@ -1191,6 +1191,7 @@ impl VarKind {
 
     let handle = state::register_source(raw);
     let tokens = LexStream::new(&handle, LexFlags::empty())
+      .as_word_list()
       .filter(|tk| {
         !tk
           .as_ref()
