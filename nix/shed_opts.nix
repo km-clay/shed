@@ -446,6 +446,11 @@
                   default = false;
                   description = "Whether to ignore case when completing commands and file names";
                 };
+                completion_in_word = lib.mkOption {
+                  type = lib.types.bool;
+                  default = true;
+                  description = "Whether tab completion with the cursor inside a word matches the text on both sides of it";
+                };
                 complete_style = lib.mkOption {
                   type = lib.types.enum ["grid" "fuzzy"];
                   default = "grid";

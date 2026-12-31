@@ -2008,3 +2008,113 @@ fn windowed_match_uses_absolute_indices() {
     i32::MIN
   );
 }
+
+// ===================== In-word completion (prompt.completion_in_word) =====
+
+/// Build `dir`, run `line` in it with the cursor walked `left` columns back
+/// into the final word, press Tab, and return the resulting line.
+///
+/// The cwd is restored before the directory is removed: `TestGuard::new`
+/// reads the cwd, so leaving the process inside a deleted directory makes
+/// every later test fail at construction.
+fn tab_with_cursor_back(dir: &str, build: impl FnOnce(&Path), line: &str, left: usize) -> String {
+  let tmp  = std::env::temp_dir().join(dir);
+  let _    = std::fs::create_dir_all(&tmp);
+  build(&tmp);
+
+  let prev = std::env::current_dir().ok();
+  std::env::set_current_dir(&tmp).unwrap();
+
+  let result = {
+    let (mut vi, _g) = test_vi("");
+    let mut input    = line.as_bytes().to_vec();
+    for _ in 0..left {
+      input.extend_from_slice(b"\x1b[D");
+    }
+    input.push(b'\t');
+
+    Shed::term_mut(|t| t.feed_bytes(&input));
+    let keys = Shed::term_mut(Terminal::drain_keys);
+    let _    = vi.process_input(keys);
+
+    vi.core.editor.to_string()
+  };
+
+  if let Some(prev) = prev {
+    std::env::set_current_dir(prev).ok();
+  }
+  std::fs::remove_dir_all(&tmp).ok();
+
+  result
+}
+
+#[test]
+fn tab_completes_with_cursor_inside_the_word() {
+  // `echo foo|biz.txt` -- the text after the cursor has to take part in the
+  // match, so the pattern is `foo*biz.txt` rather than `foobiz.txt*`.
+  let line = tab_with_cursor_back(
+    "shed_test_tab_inword",
+    |d| std::fs::write(d.join("foobarbiz.txt"), "").unwrap(),
+    "echo foobiz.txt",
+    7,
+  );
+  assert_eq!(
+    line, "echo foobarbiz.txt",
+    "the whole word is the replacement target, so the suffix must not survive"
+  );
+}
+
+#[test]
+fn tab_in_word_is_off_when_the_shopt_is_off() {
+  crate::shopt_mut!(prompt.completion_in_word = false);
+  let line = tab_with_cursor_back(
+    "shed_test_tab_inword_off",
+    |d| std::fs::write(d.join("foobarbiz.txt"), "").unwrap(),
+    "echo foobiz.txt",
+    7,
+  );
+  crate::shopt_mut!(prompt.completion_in_word = true);
+
+  // The pattern stays `foobiz.txt*`, which matches nothing, so the line is
+  // left exactly as typed rather than completed.
+  assert_eq!(
+    line, "echo foobiz.txt",
+    "cursor position must be ignored with the shopt off"
+  );
+}
+
+#[test]
+fn tab_completes_directory_with_cursor_inside_the_word() {
+  // `cd my|dir` goes through complete_dirs, which shares the same wrapper.
+  let line = tab_with_cursor_back(
+    "shed_test_tab_inword_dir",
+    |d| std::fs::create_dir_all(d.join("mysubdir")).unwrap(),
+    "cd mydir",
+    3,
+  );
+  assert_eq!(line, "cd mysubdir/");
+}
+
+// ===================== expanded_cursor =====================
+
+#[test]
+fn expanded_cursor_is_identity_without_escapes() {
+  assert_eq!(expanded_cursor("foobiz.txt", "foobiz.txt", 3), 3);
+}
+
+#[test]
+fn expanded_cursor_follows_removed_escapes() {
+  // `foo\ ba|r` -- the literal prefix is 7 bytes, but unescaping drops the
+  // backslash, so the expanded cursor sits one byte earlier.
+  assert_eq!(expanded_cursor(r"foo\ bar", "foo bar", 7), 6);
+}
+
+#[test]
+fn expanded_cursor_clamps_to_the_expanded_end() {
+  assert_eq!(expanded_cursor("foo", "foo", 99), 3);
+}
+
+#[test]
+fn expanded_cursor_at_end_anchors_at_end() {
+  assert_eq!(expanded_cursor("foobiz.txt", "foobiz.txt", 10), 10);
+}

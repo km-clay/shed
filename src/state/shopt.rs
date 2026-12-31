@@ -754,6 +754,11 @@ pub(crate) struct ShOptPrompt {
   #[default(false)]
   pub completion_ignore_case: bool,
 
+  /// Tab completion with the cursor inside a word matches the text on both
+  /// sides of it, instead of treating the whole word as a prefix
+  #[default(true)]
+  pub completion_in_word: bool,
+
   /// Expands aliases on the prompt instead of after submitting
   #[default(true)]
   pub expand_aliases: bool,

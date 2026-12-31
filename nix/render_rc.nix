@@ -100,6 +100,7 @@ lib: cfg: let
     "shopt prompt.comp_limit=${toString cfg.shopts.prompt.comp_limit}"
     "shopt prompt.idle_timeout=${toString cfg.shopts.prompt.idle_timeout}"
     "shopt prompt.completion_ignore_case=${boolToString cfg.shopts.prompt.completion_ignore_case}"
+    "shopt prompt.completion_in_word=${boolToString cfg.shopts.prompt.completion_in_word}"
     "shopt prompt.complete_style=${toString cfg.shopts.prompt.complete_style}"
     "shopt prompt.expand_aliases=${boolToString cfg.shopts.prompt.expand_aliases}"
     "shopt prompt.substitute=${boolToString cfg.shopts.prompt.substitute}"

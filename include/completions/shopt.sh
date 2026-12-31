@@ -105,6 +105,7 @@ _shopt_comp() {
       leader
       idle_timeout
       completion_ignore_case
+      completion_in_word
       complete_style
       expand_aliases
       substitute
@@ -115,6 +116,7 @@ _shopt_comp() {
       "the key sequence that the <leader> key alias refers to"
       "idle seconds before firing on-idle-timeout autocmds (0=off)"
       "if enabled, tab completion ignores case when matching"
+      "if enabled, tab completion with the cursor inside a word matches the text on both sides of it"
       "choose how completion candidates are presented ('fuzzy' or 'grid')"
       "if enabled, aliases are expanded on the prompt instead of during execution"
       "if enabled, performs substitution (variables, command output, etc.) after expanding prompt sequences"

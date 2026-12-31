@@ -752,14 +752,35 @@ fn splice_literal_prefix(literal: &str, expanded: &str, candidate: &str) -> ShSt
   }
 }
 
+/// Map a cursor offset in `literal` onto the matching offset in `expanded`.
+///
+/// `unescape_for_completion` removes escapes and expands `$VAR`/`~`, so the two
+/// strings do not share an index space; expanding the literal text before the
+/// cursor gives the offset its prefix occupies once expanded. Returns the end of
+/// `expanded` when in-word completion is off or the cursor is already there, so
+/// the pattern stays anchored at the end as a plain prefix match.
+fn expanded_cursor(literal: &str, expanded: &str, cursor: usize) -> usize {
+  if !shopt!(prompt.completion_in_word) || cursor >= literal.len() {
+    return expanded.len();
+  }
+  let Some(before) = literal.get(..cursor) else {
+    return expanded.len();
+  };
+  unescape_for_completion(before).len().min(expanded.len())
+}
+
 /// Run a path-shaped completion against the expanded form of `literal`,
 /// then splice the literal back over each candidate so `$VAR`/`~` survive.
-fn with_expanded_prefix<F>(literal: &str, comp_func: F) -> Vec<Candidate>
+///
+/// `cursor` is a byte offset into `literal`; pass `literal.len()` for callers
+/// that already hold only the text before the cursor.
+fn with_expanded_prefix<F>(literal: &str, cursor: usize, comp_func: F) -> Vec<Candidate>
 where
   F: FnOnce(&str, usize) -> Vec<Candidate>,
 {
   let expanded   = unescape_for_completion(literal);
-  let candidates = comp_func(&expanded, expanded.len());
+  let split      = expanded_cursor(literal, &expanded, cursor);
+  let candidates = comp_func(&expanded, split);
   candidates
     .into_iter()
     .map(|mut c| {
@@ -1039,13 +1060,13 @@ impl CompSpec for BashCompSpec {
     // already display-ready and skip the reformat below
     let mut path_candidates: Vec<Candidate> = vec![];
     if self.targets.contains(CompFlags::FILES) {
-      path_candidates.extend(with_expanded_prefix(prefix, complete_path));
+      path_candidates.extend(with_expanded_prefix(prefix, prefix.len(), complete_path));
     }
     if self.targets.contains(CompFlags::DIRS) {
-      path_candidates.extend(with_expanded_prefix(prefix, complete_dirs));
+      path_candidates.extend(with_expanded_prefix(prefix, prefix.len(), complete_dirs));
     }
     if self.targets.contains(CompFlags::CMDS) {
-      path_candidates.extend(with_expanded_prefix(prefix, complete_commands));
+      path_candidates.extend(with_expanded_prefix(prefix, prefix.len(), complete_commands));
     }
 
     // name-shaped: matched against the expanded form, then re-prefixed with
@@ -1573,7 +1594,7 @@ impl SimpleCompleter {
       CompSource::Shell  => context::get_context_tokens(line),
       CompSource::ExMode => context::get_ex_context_tokens(line),
     };
-    let (strat, replace_span, _leaf_cursor_pos) = CompStrat::resolve(&tks, cursor_pos);
+    let (strat, replace_span, leaf_cursor_pos) = CompStrat::resolve(&tks, cursor_pos);
 
     self.token_span = (replace_span.start, replace_span.end);
 
@@ -1585,13 +1606,13 @@ impl SimpleCompleter {
       CompStrat::ExCommand { prefix } => CompResult::from_candidates(complete_ex_commands(&prefix)),
       CompStrat::Builtin { prefix }   => CompResult::from_candidates(complete_builtins(&prefix)),
       CompStrat::Command { prefix } => {
-        CompResult::from_candidates(with_expanded_prefix(&prefix, complete_commands))
+        CompResult::from_candidates(with_expanded_prefix(&prefix, prefix.len(), complete_commands))
       }
       CompStrat::Files { path } => {
         if self.dirs_only {
-          CompResult::from_candidates(with_expanded_prefix(&path, complete_dirs))
+          CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_dirs))
         } else {
-          CompResult::from_candidates(with_expanded_prefix(&path, complete_path))
+          CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_path))
         }
       }
       CompStrat::Separator => CompResult::Exact {
@@ -1606,14 +1627,14 @@ impl SimpleCompleter {
             result
           }
           CompSpecResult::NoSpec => {
-            CompResult::from_candidates(with_expanded_prefix(&path, complete_path))
+            CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_path))
           }
           CompSpecResult::NoMatch { flags } => {
             self.add_space = flags.contains(CompOptFlags::SPACE);
             if flags.contains(CompOptFlags::DIRNAMES) || self.dirs_only {
-              CompResult::from_candidates(with_expanded_prefix(&path, complete_dirs))
+              CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_dirs))
             } else if flags.contains(CompOptFlags::DEFAULT) {
-              CompResult::from_candidates(with_expanded_prefix(&path, complete_path))
+              CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_path))
             } else {
               CompResult::NoMatch
             }
