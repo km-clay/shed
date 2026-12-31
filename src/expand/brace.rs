@@ -593,3 +593,39 @@ mod tests {
     );
   }
 }
+
+#[cfg(test)]
+mod end_to_end {
+  // The engine tests above cover `expand_braces_full` directly. These drive
+  // whole commands, where a brace word has to survive as several words rather
+  // than one: `printf` shows the argument count, `for` the iteration count,
+  // array literals the element count.
+  crate::test_input! {
+    printf_gets_one_arg_per_alternative : r#"printf '[%s]' foo{biz,baz,buz}bar"#
+      => "[foobizbar][foobazbar][foobuzbar]";
+    printf_gets_each_range_bound        : r#"printf '[%s]' {1..4}"#        => "[1][2][3][4]";
+    printf_gets_each_nested_alternative : r#"printf '[%s]' {a,{b,c}}"#     => "[a][b][c]";
+    printf_multiplies_adjacent_braces   : r#"printf '[%s]' {a,b}{1,2}"#    => "[a1][a2][b1][b2]";
+    printf_expands_both_groups          : r#"printf '[%s]' pre{a,b}post{x,y}"#
+      => "[preapostx][preaposty][prebpostx][prebposty]";
+
+    for_iterates_once_per_alternative   : r#"for x in foo{a,b}bar; do printf '[%s]' "$x"; done"#
+      => "[fooabar][foobbar]";
+    array_literal_gets_one_element_each : r#"d=( foo{a,b}bar ); printf '[%s]' "${d[@]}""#
+      => "[fooabar][foobbar]";
+    array_literal_counts_alternatives   : r#"d=( n{1..5} ); printf '%s' "${#d}""#  => "5";
+    builtin_args_are_separate_words     : r#"push e foo{a,b}bar; printf '[%s]' "${e[@]}""#
+      => "[fooabar][foobbar]";
+
+    // Quoting, escaping and a comma-less brace all suppress expansion, so the
+    // word stays single and literal.
+    quoted_brace_is_literal             : r#"printf '[%s]' "foo{a,b}bar""#  => "[foo{{a,b}}bar]";
+    escaped_brace_is_literal            : r#"printf '[%s]' foo\{a,b\}bar"#  => "[foo{{a,b}}bar]";
+    comma_less_brace_is_literal         : r#"printf '[%s]' foo{bar}baz"#    => "[foo{{bar}}baz]";
+
+    // Assignment takes a single-word path, so the RHS is not brace expanded
+    // (matching bash, where `f=foo{a,b}bar` keeps the braces).
+    scalar_assignment_keeps_braces      : r#"f=foo{a,b}bar; printf '[%s]' "$f""#
+      => "[foo{{a,b}}bar]";
+  }
+}

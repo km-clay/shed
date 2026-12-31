@@ -335,10 +335,25 @@ impl Tk {
       return Ok(self.into());
     }
     let span = self.span;
-    Expander::new(self)
-      .expand()
-      .map(|w| w.with_span(span))
-      .promote_err(span)
+    let raw  = self.slice();
+
+    let alternatives = brace::expand_braces_full(Some(span), &raw);
+    if let [single] = alternatives.as_slice() {
+      return Expander::from_raw_spanned(single, self.flags, span)
+        .expand()
+        .map(|w| w.with_span(span))
+        .promote_err(span);
+    }
+
+    let mut words = Vec::new();
+    for alternative in &alternatives {
+      let expanded = Expander::from_raw_spanned(alternative, self.flags, span)
+        .expand()
+        .promote_err(span)?;
+      words.extend(expanded.into_words());
+    }
+
+    Ok(Words::new(words).with_span(span))
   }
   pub(crate) fn expand_to_words_pure(&self) -> ShResult<Word> {
     if let TkRule::Expanded { exp } = &self.class {
@@ -415,12 +430,13 @@ impl Expander {
     new.span = Some(raw.span);
     new
   }
+  fn from_raw_spanned(raw: &[u8], flags: TkFlags, span: Span) -> Self {
+    let mut new = Self::from_raw(raw, flags);
+    new.span = Some(span);
+    new
+  }
   pub(crate) fn from_raw(raw: &[u8], flags: TkFlags) -> Self {
-    let raw = if raw.contains(&b'{') {
-      brace::expand_braces_full(None, raw).join_with(" ")
-    } else {
-      ShStr::from(raw)
-    };
+    let raw = ShStr::from(raw);
     let unescaped = if flags.contains(TkFlags::IS_HEREDOC) {
       escape::unescape_heredoc(&raw)
     } else {
