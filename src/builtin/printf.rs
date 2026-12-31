@@ -4,6 +4,7 @@ use bstr::ByteSlice;
 
 use crate::{
   errln,
+  eval::lex::Span,
   expand::{Word, escape},
   procio, sherr, shopt,
   state::vars::ShStr,
@@ -50,6 +51,51 @@ impl PrintfArgs {
 }
 
 struct PrintfFmt;
+
+static PRINTF_FMT: PrintfFmt = PrintfFmt;
+
+pub(super) struct FloatFormat(StrFormatter<'static, PrintfFmt>);
+
+impl FloatFormat {
+  pub(super) fn parse(fmt: &[u8], span: Option<Span>) -> ShResult<Self> {
+    let formatter = StrFormatter::parse(&PRINTF_FMT, fmt)?;
+    let shown     = fmt.to_str_lossy();
+    let mut seen  = 0;
+
+    for conv in formatter.specs() {
+      match conv {
+        Conversion::FixedPointDecimal
+        | Conversion::Scientific(_)
+        | Conversion::ShortestFloat(_) => seen += 1,
+        _ => {
+          return Err(sherr!(
+            ExecFail ? span,
+            "format '{shown}' has a directive that is not a float conversion"
+          ));
+        }
+      }
+    }
+
+    if seen != 1 {
+      return Err(sherr!(
+        ExecFail ? span,
+        "format '{shown}' must have exactly one float conversion"
+      ));
+    }
+
+    Ok(Self(formatter))
+  }
+
+  pub(super) fn render(&self, value: f64) -> ShResult<ShStr> {
+    let mut src = PrintfArgs {
+      args  : vec![Word::new(varstr!("{value}"))].into_iter().peekable(),
+      errors: vec![],
+    };
+    let mut out = vec![];
+    self.0.render(&mut src, &mut out)?;
+    Ok(ShStr::from(out))
+  }
+}
 
 impl StrFmt for PrintfFmt {
   type Source = PrintfArgs;

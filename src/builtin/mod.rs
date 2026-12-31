@@ -89,6 +89,7 @@ mod read;
 mod resource;
 mod scry;
 mod seek;
+mod seq;
 pub(crate) mod set;
 mod shift;
 mod shopt;
@@ -204,6 +205,7 @@ register_builtins! {
   b"rotate"     => arrops  ::Rotate,
   b"scry"       => scry    ::Scry,
   b"seek"       => seek    ::Seek,
+  b"seq"        => seq     ::Seq,
   b"set"        => set     ::Set,
   b"shift"      => shift   ::Shift,
   b"shopt"      => shopt   ::Shopt,

@@ -37,6 +37,7 @@ EXTENSIONS                                                  *shed-extensions*
     `len`         byte, character or display length of text   |builtin-len|
     `flog`        write a formatted log message               |builtin-flog|
     `seek`        seek a file descriptor to an offset (lseek) |builtin-seek|
+    `seq`         print a sequence of numbers                 |builtin-seq|
     `vice`        slice & edit text with vim motions          |builtin-vice|
 
   Scripting & syntax ~                                     *shed-ext-script*

@@ -424,6 +424,24 @@ impl<'s, S: StrFmt> StrFormatter<'s, S> {
     Self::any_spec(&self.segments)
   }
 
+  pub(crate) fn specs(&self) -> Vec<&S::Conv> {
+    let mut found = Vec::new();
+    Self::collect_specs(&self.segments, &mut found);
+    found
+  }
+
+  fn collect_specs<'c>(segments: &'c [Segment<S::Conv>], found: &mut Vec<&'c S::Conv>) {
+    for segment in segments {
+      match segment {
+        Segment::Literal(_) => (),
+        Segment::Spec(_, conv) => found.push(conv),
+        Segment::AnyGroup(_, inner) | Segment::AllGroup(_, inner) => {
+          Self::collect_specs(inner, found);
+        }
+      }
+    }
+  }
+
   fn any_spec(segments: &[Segment<S::Conv>]) -> bool {
     segments.iter().any(|s| match s {
       Segment::Literal(_) => false,
