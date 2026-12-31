@@ -5,7 +5,12 @@ use super::{
   register::RegisterContent,
   status_msg,
 };
-use crate::{eval::lex::TkFlags, state::vars::ShStr, util, verb};
+use crate::{
+  eval::lex::{LexFlags, LexStream, TkFlags, TkRule},
+  expand::{Word as ExpWord, brace},
+  state::vars::{ShStr, ShStrSliceExt},
+  util, verb,
+};
 
 use super::{
   Grapheme, Line, Lines, MotionKind, Pos, SelectMode, killring, rot13_char, toggle_case_char,
@@ -135,7 +140,37 @@ impl super::LineBuf {
     let reg_content = RegisterContent::from_extracted(content.clone(), &motion);
 
     let content_raw = content.join();
-    let expanded = if bang {
+
+    // Brace expansion multiplies one word into several, so it has to be applied
+    // per word: over a whole line it would duplicate every word that has no
+    // braces in it (`echo foo{a,b}bar` becoming `echo fooabar echo foobbar`).
+    // Without a brace anywhere the content is expanded in one piece, exactly as
+    // before, so spacing inside it is preserved.
+    let expanded = if content_raw.as_bytes().contains(&b'{') {
+      let     handle = crate::state::register_source(&content_raw);
+      let mut parts  = vec![];
+
+      for tk in LexStream::new(&handle, LexFlags::empty()) {
+        let tk = tk?;
+        if matches!(tk.class, TkRule::Sep | TkRule::Comment) {
+          continue;
+        }
+        if bang {
+          // `expand_to_words` already brace expands, one word in to many out.
+          parts.extend(tk.expand_to_words()?.iter().map(ExpWord::content));
+          continue;
+        }
+        // There is no keep-quotes equivalent of `expand_to_words`, so the
+        // alternatives are walked here instead.
+        for alt in brace::expand_braces_full(None, &tk.slice()) {
+          parts.push(
+            expand::Expander::from_raw(alt.as_bytes(), TkFlags::empty()).expand_keep_quotes()?,
+          );
+        }
+      }
+
+      parts.join_with(" ")
+    } else if bang {
       // got ':expand!'
       // perform full expansion on the content
       expand::Expander::from_raw(content_raw.as_bytes(), TkFlags::empty())
