@@ -384,7 +384,7 @@ mod tests {
   #[test]
   fn default_name_is_reserved() {
     let (_, status) = run("chrono timer start default");
-    assert_eq!(status, 1);
+    assert_eq!(status, 2);
   }
 
   #[test]

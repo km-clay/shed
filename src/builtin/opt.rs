@@ -95,10 +95,11 @@ impl Display for Opt {
 
 #[derive(Default, Debug)]
 pub(crate) struct OptSpec {
-  short: Option<u8>,    // form like '-a'
-  long : Option<ShStr>, // form like '--arg'
-  key  : ShStr,         // internal name used for matching
-  argc : usize,         // number of arguments the option takes
+  short   : Option<u8>,    // form like '-a'
+  long    : Option<ShStr>, // form like '--arg'
+  key     : ShStr,         // internal name used for matching
+  argc    : usize,         // number of arguments the option takes
+  opt_args: bool,          // whether arguments are optional or required
 }
 
 impl OptSpec {
@@ -132,6 +133,10 @@ impl OptSpec {
   }
   pub(crate) fn argc(mut self, argc: usize) -> Self {
     self.argc = argc;
+    self
+  }
+  pub(crate) fn optional(mut self, on: bool) -> Self {
+    self.opt_args = on;
     self
   }
 
@@ -171,8 +176,17 @@ macro_rules! opt {
   ($long:literal, $count:literal) => {
     OptSpec::new_long($long).argc($count)
   };
+  ($long:literal, $count:literal?) => {
+    OptSpec::new_long($long).argc($count).optional(true)
+  };
   ($long:literal | $short:literal, $count:literal) => {
     OptSpec::new_long($long).short($short).argc($count)
+  };
+  ($long:literal | $short:literal, $count:literal?) => {
+    OptSpec::new_long($long)
+      .short($short)
+      .argc($count)
+      .optional(true)
   };
 }
 
@@ -210,7 +224,6 @@ fn parse_opts_inner(
 
   // Snapshot the flat expansion for tracing before classification consumes it.
   let     trace      = expanded_words.iter().map(Word::content).collect_vec();
-
   let mut words_iter = expanded_words.into_iter().peekable();
   let mut words      = vec![];
 
@@ -241,7 +254,12 @@ fn parse_opts_inner(
       // long option
       match specs.iter().find(|s| s.is_long_match(&word.to_str_lossy())) {
         Some(spec) => {
-          let args = take_args(&mut words_iter, spec.argc, &word.to_str_lossy())?;
+          let args = take_args(
+            &mut words_iter,
+            spec.opt_args,
+            spec.argc,
+            &word.to_str_lossy(),
+          )?;
           words.push(Arg::Opt(Opt {
             key: spec.key.clone(),
             span: word.span().unwrap_or_default(),
@@ -262,6 +280,7 @@ fn parse_opts_inner(
           let spec = specs.iter().find(|s| s.is_short_match(byte)).unwrap();
           let args = take_args(
             &mut words_iter,
+            spec.opt_args,
             spec.argc,
             &varstr!("-{}", byte as char).to_str_lossy(),
           )?;
@@ -331,17 +350,29 @@ pub(super) fn parse_opts_raw(tokens: &[Tk], specs: &[OptSpec]) -> (Vec<Opt>, Vec
 
 fn take_args(
   iter: &mut Peekable<impl Iterator<Item = Word>>,
+  optional: bool,
   count: usize,
   label: &str,
 ) -> ShResult<Vec<Word>> {
   let mut args = vec![];
   for _ in 0..count {
-    if let Some(arg) = iter.next() {
-      args.push(arg);
-    } else {
-      return Err(sherr!(ParseErr, "Option '{label}' requires {count} argument(s)"));
+    if optional
+      && iter
+        .peek()
+        .is_some_and(|w| w.starts_with(b"-") && ***w != *b"-")
+    {
+      // its an option, not an argument
+      break;
     }
+
+    let Some(arg) = iter.next() else { break };
+
+    args.push(arg);
   }
+  if args.len() != count && !(optional && args.is_empty()) {
+    return Err(sherr!(ParseErr, "Option '{label}' requires {count} argument(s)"));
+  }
+
   Ok(args)
 }
 

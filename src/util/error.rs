@@ -822,7 +822,25 @@ impl ShErrKind {
   }
   pub(crate) fn code(&self) -> Option<i32> {
     match self {
-      Self::Custom(_, code) | Self::CleanExit(code) | Self::Raised(_, code) => Some(*code),
+      Self::Custom(_, code)
+        | Self::CleanExit(code)
+        | Self::Raised(_, code) => Some(*code),
+
+      Self::ParseErr
+        | Self::InvalidOpt
+        | Self::SyntaxErr => Some(2),
+
+
+      Self::ExecFail
+        | Self::IoErr(_)
+        | Self::Errno(_)
+        | Self::InternalErr
+        | Self::HistoryReadErr
+        | Self::InvalidAssignment
+        | Self::TryFailed => Some(1),
+
+      Self::Interrupt => Some(130),
+
       _ => None,
     }
   }

@@ -25,8 +25,8 @@ impl Builtin for HistExport {
     } = hist.dump_all()?;
 
     let mut map          = Map::new();
-
     let mut json_entries = vec![];
+
     for entry in entries {
       let (ent, parent, joint) = entry;
       let Value::Object(mut ent_json) = entry_obj(&ent) else {

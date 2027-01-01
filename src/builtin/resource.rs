@@ -7,17 +7,17 @@ use nix::{
 };
 
 use crate::{
-  eval::lex::Span,
   outln, sherr,
   state::{
     Shed,
-    vars::{VarFlags, VarKind},
+    vars::{ShStr, VarFlags, VarKind},
   },
   util::{
     self,
     error::{ShResult, ShResultExt},
     strops::{self, ParseBytes},
   },
+  varstr,
 };
 
 use super::{
@@ -25,50 +25,195 @@ use super::{
   opt::{Opt, OptSpec},
 };
 
+/// Which of a resource's two limits an operation applies to.
+///
+/// The defaults are asymmetric, per POSIX: a bare query reports the *soft*
+/// limit, while a bare assignment applies to *both*. [`Which::Default`]
+/// therefore is not a single limit, it is that pair of behaviours.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+  Soft,
+  Hard,
+  Default,
+}
+
+enum LimitReq {
+  Get,
+  Set(rlim_t),
+}
+
+trait ResSpec {
+  fn key(&self) -> &'static str;
+  fn label(&self) -> &'static str;
+  fn resource(&self) -> Resource;
+  /// Bytes per recorded unit
+  fn scale(&self) -> rlim_t;
+
+  fn get(&self) -> ShResult<(rlim_t, rlim_t)> {
+    getrlimit(self.resource()).map_err(|e| {
+      sherr!(
+        ExecFail,
+        "failed to get {} limit: {e}", self.key()
+      )
+    })
+  }
+
+  fn set(&self, soft: rlim_t, hard: rlim_t) -> ShResult<()> {
+    setrlimit(self.resource(), soft, hard).map_err(|e| {
+      sherr!(
+        ExecFail,
+        "failed to set {} limit: {e}", self.key()
+      )
+    })
+  }
+}
+
+macro_rules! res_spec {
+  ($name:ident, $key:literal, $label:literal, $resource:expr, $scale:expr) => {
+    res_spec!($name, $key, $label, $resource, $scale, {});
+  };
+  // A trait can only be implemented once per type, so a resource that needs to
+  // override `get`/`set` passes the override in here rather than adding a
+  // second `impl` block.
+  ($name:ident, $key:literal, $label:literal, $resource:expr, $scale:expr, { $($extra:tt)* }) => {
+    struct $name;
+    impl ResSpec for $name {
+      fn key(&self) -> &'static str {
+        $key
+      }
+      fn label(&self) -> &'static str {
+        $label
+      }
+      fn resource(&self) -> Resource {
+        $resource
+      }
+      fn scale(&self) -> rlim_t {
+        $scale
+      }
+      $($extra)*
+    }
+  };
+}
+
+res_spec!(
+  Core,
+  "core",
+  "core file size              (blocks, -c)",
+  Resource::RLIMIT_CORE,
+  1024
+);
+res_spec!(
+  FSize,
+  "fsize",
+  "file size                   (blocks, -f)",
+  Resource::RLIMIT_FSIZE,
+  1024
+);
+res_spec!(
+  Fds,
+  "fds",
+  "open files                          (-n)",
+  Resource::RLIMIT_NOFILE,
+  1
+);
+res_spec!(
+  Stack,
+  "stack",
+  "stack size                  (kbytes, -s)",
+  Resource::RLIMIT_STACK,
+  1024
+);
+res_spec!(
+  VMem,
+  "vmem",
+  "virtual memory              (kbytes, -v)",
+  Resource::RLIMIT_AS,
+  1024
+);
+res_spec!(
+  Procs,
+  "procs",
+  "max user processes                  (-u)",
+  Resource::RLIMIT_NPROC,
+  1,
+  {
+    // `RLIMIT_NPROC` is not portable, so this resource carries its own setter.
+    fn set(&self, soft: rlim_t, hard: rlim_t) -> ShResult<()> {
+      ulimit_nproc(soft, hard)
+    }
+  }
+);
+
+const RESOURCES: &[&dyn ResSpec] = &[&Core, &FSize, &Fds, &Stack, &Procs, &VMem];
+
+/// The resource a bare `ulimit` reports. POSIX specifies `-f`.
+const DEFAULT_RES: &dyn ResSpec = &FSize;
+
+/// `RLIM_INFINITY` reads back as a sentinel rather than a number, so it is
+/// reported the way every other shell reports it.
+fn show_limit(value: rlim_t, scale: rlim_t) -> ShStr {
+  if value == rlim_t::from(nix::libc::RLIM_INFINITY) {
+    "unlimited".into()
+  } else {
+    let scaled = value / scale;
+    varstr!("{scaled}")
+  }
+}
+
 struct RLimits {
-  fds  : Option<u64>,
-  procs: Option<u64>,
-  stack: Option<u64>,
-  core : Option<u64>,
-  vmem : Option<u64>,
+  which: Which,
+  all  : bool,
+  /// Requests in the order the flags were given, so `ulimit -n -c` reports in
+  /// that order.
+  reqs : Vec<(&'static dyn ResSpec, LimitReq)>,
 }
 
 impl RLimits {
   pub(crate) fn from_opts(opts: &[Opt]) -> ShResult<Self> {
-    let mut fds   = None;
-    let mut procs = None;
-    let mut stack = None;
-    let mut core  = None;
-    let mut vmem  = None;
-
-    let parse_opt = |o: &Opt| -> ShResult<u64> {
-      let arg = o.value()?;
-      let val = arg.parse_bytes::<u64>().map_err(|()| {
-        sherr!(ParseErr @ o.span(), "invalid argument for {o}: {arg}",).with_code(2)
-      })?;
-      Ok(val)
-    };
+    let mut which = Which::Default;
+    let mut all   = false;
+    let mut reqs  = vec![];
 
     for o in opts {
+      // `-H` and `-S` are selectors rather than resources, and the last one
+      // given wins, matching bash.
       match o.key() {
-        "fds"   => fds = Some(parse_opt(o)?),
-        "procs" => procs = Some(parse_opt(o)?),
-        "stack" => stack = Some(parse_opt(o)?),
-        "core"  => core = Some(parse_opt(o)?),
-        "vmem"  => vmem = Some(parse_opt(o)?),
-        _ => {
-          return Err(sherr!(ParseErr @ o.span(), "invalid option: {o}").with_code(2));
+        "hard" => {
+          which = Which::Hard;
+          continue;
         }
+        "soft" => {
+          which = Which::Soft;
+          continue;
+        }
+        "all" => {
+          all = true;
+          continue;
+        }
+        _ => (),
       }
+
+      let Some(spec) = RESOURCES.iter().find(|r| r.key() == o.key()) else {
+        return Err(sherr!(ParseErr @ o.span(), "invalid option: {o}").with_code(2));
+      };
+
+      let req = match o.value().ok() {
+        None => LimitReq::Get,
+        Some(arg) if arg.as_bytes() == b"unlimited" => {
+          LimitReq::Set(rlim_t::from(nix::libc::RLIM_INFINITY))
+        }
+        Some(arg) => {
+          let val = arg.parse_bytes::<rlim_t>().map_err(|()| {
+            sherr!(ParseErr @ o.span(), "invalid argument for {o}: {arg}").with_code(2)
+          })?;
+          LimitReq::Set(val.saturating_mul(spec.scale()))
+        }
+      };
+
+      reqs.push((*spec, req));
     }
 
-    Ok(Self {
-      fds,
-      procs,
-      stack,
-      core,
-      vmem,
-    })
+    Ok(Self { which, all, reqs })
   }
 }
 
@@ -76,11 +221,15 @@ pub(super) struct ULimit;
 impl super::Builtin for ULimit {
   fn opts(&self) -> Vec<OptSpec> {
     vec![
-      OptSpec::new_short("fds", b'n').argc(1),
-      OptSpec::new_short("procs", b'u').argc(1),
-      OptSpec::new_short("stack", b's').argc(1),
-      OptSpec::new_short("core", b'c').argc(1),
-      OptSpec::new_short("vmem", b'v').argc(1),
+      OptSpec::new_short("hard", b'H'),
+      OptSpec::new_short("soft", b'S'),
+      OptSpec::new_short("all", b'a'),
+      OptSpec::new_short("fds", b'n').argc(1).optional(true),
+      OptSpec::new_short("fsize", b'f').argc(1).optional(true),
+      OptSpec::new_short("procs", b'u').argc(1).optional(true),
+      OptSpec::new_short("stack", b's').argc(1).optional(true),
+      OptSpec::new_short("core", b'c').argc(1).optional(true),
+      OptSpec::new_short("vmem", b'v').argc(1).optional(true),
     ]
   }
   fn strict_opts(&self) -> bool {
@@ -89,72 +238,60 @@ impl super::Builtin for ULimit {
   fn execute(&self, mut args: super::BuiltinArgs) -> ShResult<()> {
     let span      = args.span();
     let (_, opts) = args.take_argv();
-    let RLimits {
-      fds,
-      procs,
-      stack,
-      core,
-      vmem,
-    } = RLimits::from_opts(&opts).promote_err(span)?;
+    let RLimits { which, all, reqs } = RLimits::from_opts(&opts).promote_err(span)?;
 
-    if let Some(fds) = fds {
-      let (_, hard) = getrlimit(Resource::RLIMIT_NOFILE).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to get file descriptor limit: {}", e,
-        )
-      })?;
-      setrlimit(Resource::RLIMIT_NOFILE, fds, hard).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to set file descriptor limit: {}", e,
-        )
-      })?;
+    if all {
+      for spec in RESOURCES {
+        let (soft, hard) = spec.get().promote_err(span)?;
+        let shown = match which {
+          Which::Hard => hard,
+          _           => soft,
+        };
+        outln!("{} {}", spec.label(), show_limit(shown, spec.scale()));
+      }
+      return util::with_status(0);
     }
-    if let Some(procs) = procs {
-      ulimit_nproc(span, procs)?;
+
+    // No resource flag at all reports the file-size limit, which is what POSIX
+    // specifies for the bare form.
+    if reqs.is_empty() {
+      let spec         = DEFAULT_RES;
+      let (soft, hard) = spec.get().promote_err(span)?;
+
+      let shown = match which {
+        Which::Hard => hard,
+        _           => soft,
+      };
+
+      outln!("{}", show_limit(shown, spec.scale()));
+      return util::with_status(0);
     }
-    if let Some(stack) = stack {
-      let (_, hard) = getrlimit(Resource::RLIMIT_STACK).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to get stack size limit: {}", e,
-        )
-      })?;
-      setrlimit(Resource::RLIMIT_STACK, stack, hard).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to set stack size limit: {}", e,
-        )
-      })?;
-    }
-    if let Some(core) = core {
-      let (_, hard) = getrlimit(Resource::RLIMIT_CORE).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to get core dump size limit: {}", e,
-        )
-      })?;
-      setrlimit(Resource::RLIMIT_CORE, core, hard).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to set core dump size limit: {}", e,
-        )
-      })?;
-    }
-    if let Some(vmem) = vmem {
-      let (_, hard) = getrlimit(Resource::RLIMIT_AS).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to get virtual memory limit: {}", e,
-        )
-      })?;
-      setrlimit(Resource::RLIMIT_AS, vmem, hard).map_err(|e| {
-        sherr!(
-          ExecFail @ span,
-          "failed to set virtual memory limit: {}", e,
-        )
-      })?;
+
+    for (spec, req) in reqs {
+      let (soft, hard) = spec.get().promote_err(span)?;
+
+      match req {
+        LimitReq::Get => {
+          let shown = match which {
+            Which::Hard => hard,
+            _           => soft,
+          };
+
+          outln!("{}", show_limit(shown, spec.scale()));
+        }
+        LimitReq::Set(val) => {
+          // A bare assignment moves both, which is a one-way door on the hard
+          // limit; `-S`/`-H` narrow it to one. The kernel rejects a hard limit
+          // below the soft one, so that case needs no check here.
+          let (soft, hard) = match which {
+            Which::Soft    => (val, hard),
+            Which::Hard    => (soft, val),
+            Which::Default => (val, val),
+          };
+
+          spec.set(soft, hard).promote_err(span)?;
+        }
+      }
     }
 
     util::with_status(0)
@@ -162,26 +299,21 @@ impl super::Builtin for ULimit {
 }
 
 #[cfg(linux_like)]
-fn ulimit_nproc(span: Span, procs: rlim_t) -> ShResult<()> {
-  let (_, hard) = getrlimit(Resource::RLIMIT_NPROC).map_err(|e| {
+fn ulimit_nproc(soft: rlim_t, hard: rlim_t) -> ShResult<()> {
+  setrlimit(Resource::RLIMIT_NPROC, soft, hard).map_err(|e| {
     sherr!(
-      ExecFail @ span,
-      "failed to get process limit: {}", e,
+      ExecFail,
+      "failed to set process limit: {e}"
     )
   })?;
-  setrlimit(Resource::RLIMIT_NPROC, procs, hard).map_err(|e| {
-    sherr!(
-      ExecFail @ span,
-      "failed to set process limit: {}", e,
-    )
-  })?;
+
   Ok(())
 }
 
 #[cfg(not(linux_like))]
-fn ulimit_nproc(span: Span, _procs: rlim_t) -> ShResult<()> {
+fn ulimit_nproc(_soft: rlim_t, _hard: rlim_t) -> ShResult<()> {
   Err(sherr!(
-    ExecFail @ span,
+    ExecFail,
     "ulimit -u (max user processes) is not supported on this platform",
   ))
 }
@@ -285,8 +417,9 @@ mod tests {
   #[test]
   fn ulimit_set_core_zero() {
     let _g = TestGuard::new();
-    // Setting core dump size to 0 is always safe
-    test_input("ulimit -c 0").unwrap();
+    // `-S` so the hard limit survives: a bare set lowers it too, and that is
+    // irreversible for the rest of this process.
+    test_input("ulimit -Sc 0").unwrap();
     let (soft, _) = getrlimit(Resource::RLIMIT_CORE).unwrap();
     assert_eq!(soft, 0);
   }
@@ -347,18 +480,26 @@ mod tests {
   fn ulimit_set_stack_to_current() {
     let _g           = TestGuard::new();
     let (current, _) = getrlimit(Resource::RLIMIT_STACK).unwrap();
-    test_input(format!("ulimit -s {current}")).unwrap();
+    // `-s` counts kbytes, so the round trip goes through blocks. `-S` keeps the
+    // hard limit, which a bare set would lower to match.
+    let blocks       = current / 1024;
+    test_input(format!("ulimit -Ss {blocks}")).unwrap();
     assert_eq!(state::Shed::get_status(), 0);
-    assert_eq!(getrlimit(Resource::RLIMIT_STACK).unwrap().0, current);
+    assert_eq!(getrlimit(Resource::RLIMIT_STACK).unwrap().0, blocks * 1024);
   }
 
   #[test]
   fn ulimit_set_vmem_to_current() {
     let _g           = TestGuard::new();
     let (current, _) = getrlimit(Resource::RLIMIT_AS).unwrap();
-    test_input(format!("ulimit -v {current}")).unwrap();
+    if current == nix::libc::RLIM_INFINITY {
+      return; // nothing to round trip against
+    }
+    // `-v` counts kbytes; see `ulimit_set_stack_to_current`.
+    let blocks = current / 1024;
+    test_input(format!("ulimit -Sv {blocks}")).unwrap();
     assert_eq!(state::Shed::get_status(), 0);
-    assert_eq!(getrlimit(Resource::RLIMIT_AS).unwrap().0, current);
+    assert_eq!(getrlimit(Resource::RLIMIT_AS).unwrap().0, blocks * 1024);
   }
 
   // ─── observable state change for core (the safe-to-vary one) ────
@@ -367,11 +508,17 @@ mod tests {
   fn ulimit_set_core_to_nonzero_value() {
     let _g        = TestGuard::new();
     let (_, hard) = getrlimit(Resource::RLIMIT_CORE).unwrap();
-    // Pick a value well within the hard cap; 4096 bytes is plenty
-    // small that any reasonable system allows it.
-    let target    = if hard >= 4096 { 4096 } else { hard };
-    test_input(format!("ulimit -c {target}")).unwrap();
-    assert_eq!(getrlimit(Resource::RLIMIT_CORE).unwrap().0, target);
+    // `-c` counts 1024-byte blocks, so the kernel sees the argument scaled.
+    // `-S` keeps the hard limit intact: a bare set would lower it to match,
+    // and lowering a hard limit cannot be undone, which would make every later
+    // core test in this process collapse onto a hard cap of zero.
+    let blocks    = 4u64;
+    let expected  = blocks * 1024;
+    if hard < expected {
+      return; // no headroom in this process to test with
+    }
+    test_input(format!("ulimit -Sc {blocks}")).unwrap();
+    assert_eq!(getrlimit(Resource::RLIMIT_CORE).unwrap().0, expected);
     // Restore to 0 to leave the test process where it was.
     let _ = nix::sys::resource::setrlimit(Resource::RLIMIT_CORE, 0, hard);
   }
@@ -382,7 +529,7 @@ mod tests {
   fn ulimit_applies_multiple_options_in_one_call() {
     let _g               = TestGuard::new();
     let (fds_current, _) = getrlimit(Resource::RLIMIT_NOFILE).unwrap();
-    test_input(format!("ulimit -c 0 -n {fds_current}")).unwrap();
+    test_input(format!("ulimit -Sc 0 -n {fds_current}")).unwrap();
     assert_eq!(state::Shed::get_status(), 0);
     assert_eq!(getrlimit(Resource::RLIMIT_CORE).unwrap().0, 0);
     assert_eq!(getrlimit(Resource::RLIMIT_NOFILE).unwrap().0, fds_current);

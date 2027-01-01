@@ -87,7 +87,7 @@ The following builtins are available:
   `true`        return exit status 0                         |builtin-true|
   `type`        describe how a name would be interpreted     |builtin-type|
   `typeset`     synonym for `declare`                        |builtin-typeset|
-  `ulimit`      set process resource limits                  |builtin-ulimit|
+  `ulimit`      get or set process resource limits           |builtin-ulimit|
   `umask`       set the file creation mask                   |builtin-umask|
   `unalias`     remove aliases                               |builtin-unalias|
   `unpack`      decode fields of a byte layout from input    |builtin-unpack|
@@ -6163,24 +6163,56 @@ TYPESET                                          *builtin-typeset* *typeset*
 ==============================================================================
 ULIMIT                                           *builtin-ulimit* *ulimit*
 
-  `ulimit [-n N] [-u N] [-s N] [-c N] [-v N]`
+  `ulimit [-HS] [-a] [-cfnsuv [{N}]]`
 
-  Set soft resource limits for the current shell and processes it
-  spawns. Each flag takes a numeric value. The hard limit is left
-  unchanged; it is an error to set a soft limit above the hard limit.
+  Report or set resource limits for the current shell and the processes
+  it spawns. A resource flag given without a value reports that limit;
+  given a value, it sets it.
 
-  `-n {N}`   maximum number of open file descriptors
-  `-u {N}`   maximum number of user processes
-  `-s {N}`   maximum stack size in bytes
-  `-c {N}`   maximum core dump file size in bytes (0 = disabled)
-  `-v {N}`   maximum virtual memory (address space) in bytes
+  Every resource has two limits. The soft limit is the one enforced; the
+  hard limit is the ceiling the soft one may be raised to. Any
+  process may lower either, and may raise the soft limit up to the hard
+  limit, but only a privileged process may raise a hard limit. Lowering
+  a hard limit is therefore irreversible for the life of the shell.
 
-  Multiple flags may be combined in one call.
+  `-S`       act on the soft limit
+  `-H`       act on the hard limit
+  `-a`       report every limit, one per line
+
+  When neither `-S` nor `-H` is given the defaults differ by operation:
+  reporting shows the soft limit, while setting applies to both. Give
+  `-S` to set the soft limit and leave the hard one alone. If both are
+  given, the last one wins.
+
+  `-c [{N}]` core dump file size, in 1024-byte blocks (0 disables)
+  `-f [{N}]` file size, in 1024-byte blocks
+  `-n [{N}]` number of open file descriptors
+  `-s [{N}]` stack size, in kbytes
+  `-u [{N}]` number of user processes
+  `-v [{N}]` virtual memory (address space), in kbytes
+
+  With no resource flag at all, `-f` is assumed.
+
+  {N} may be the word `unlimited`, and a limit with no ceiling is
+  reported as `unlimited`. Note that `-c`, `-f`, `-s` and `-v` count
+  1024-byte units rather than bytes, so `ulimit -s 8192` sets an 8 MiB
+  stack. `-n` and `-u` are plain counts.
+
+  Multiple flags may be combined in one call, and are applied in the
+  order given.
+
+  It is an error to set a soft limit above the hard limit, or to raise a
+  hard limit without privileges; the limit is left unchanged.
 
   Examples:
 
-      ```ulimit -n 4096```      raise file descriptor limit
-      ```ulimit -c 0```         disable core dumps
+      ```ulimit -n```            report the soft open-file limit
+      ```ulimit -Hn```           report the hard open-file limit
+      ```ulimit -a```            report every limit
+      ```ulimit -n 4096```       raise file descriptors, soft and hard
+      ```ulimit -Sn 4096```      raise only the soft limit
+      ```ulimit -c 0```          disable core dumps
+      ```ulimit -Sc unlimited``` allow core dumps of any size
 
 ==============================================================================
 UMASK                                            *builtin-umask* *umask*
