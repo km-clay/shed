@@ -433,7 +433,7 @@ impl<'s, S: StrFmt> StrFormatter<'s, S> {
   fn collect_specs<'c>(segments: &'c [Segment<S::Conv>], found: &mut Vec<&'c S::Conv>) {
     for segment in segments {
       match segment {
-        Segment::Literal(_) => (),
+        Segment::Literal(_)    => (),
         Segment::Spec(_, conv) => found.push(conv),
         Segment::AnyGroup(_, inner) | Segment::AllGroup(_, inner) => {
           Self::collect_specs(inner, found);

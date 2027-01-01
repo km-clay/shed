@@ -994,10 +994,7 @@ fn array_literal_body_is_a_word_list_not_commands() {
   test_input(r#"a=( {1,2} ); printf '[%s]' "${a[@]}""#).unwrap();
   test_input(r#"b=( if then fi ); printf '[%s]' "${b[@]}""#).unwrap();
   test_input(r#"c=( x {1,2} ); printf '[%s]' "${c[@]}""#).unwrap();
-  assert_eq!(
-    guard.read_output(),
-    "[1][2][if][then][fi][x][1][2]"
-  );
+  assert_eq!(guard.read_output(), "[1][2][if][then][fi][x][1][2]");
 }
 
 #[test]

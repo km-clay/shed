@@ -58,15 +58,21 @@ fn parse_seq_args(
   let operands = || [first, inc, Some(last)].into_iter().flatten();
 
   if operands().all(|word| word.parse::<i64>().is_ok()) {
-    let last_n  = int_arg(last, "last")?;
+    let last_n = int_arg(last, "last")?;
     let first_n = match first {
       Some(word) => int_arg(word, "first")?,
-      None => 1,
+      None       => 1,
     };
     let inc_n = match inc {
-      Some(word) => int_arg(word, "increment")?,
+      Some(word)              => int_arg(word, "increment")?,
       None if first.is_none() => 1,
-      None => if last_n > first_n { 1 } else { -1 },
+      None => {
+        if last_n > first_n {
+          1
+        } else {
+          -1
+        }
+      }
     };
 
     return Ok((
@@ -79,15 +85,21 @@ fn parse_seq_args(
     ));
   }
 
-  let last_n  = float_arg(last, "last")?;
+  let last_n = float_arg(last, "last")?;
   let first_n = match first {
     Some(word) => float_arg(word, "first")?,
-    None => 1.0,
+    None       => 1.0,
   };
   let inc_n = match inc {
-    Some(word) => float_arg(word, "increment")?,
+    Some(word)              => float_arg(word, "increment")?,
     None if first.is_none() => 1.0,
-    None => if last_n > first_n { 1.0 } else { -1.0 },
+    None => {
+      if last_n > first_n {
+        1.0
+      } else {
+        -1.0
+      }
+    }
   };
 
   let precision = operands().map(decimal_places).max().unwrap_or(0);
@@ -125,8 +137,10 @@ impl super::Builtin for Seq {
   fn execute(&self, args: super::BuiltinArgs) -> ShResult<()> {
     let arg_vec = args.arguments().collect_vec();
 
-    let format      = args.opt_value("format");
-    let sep         = args.opt_value("separator").unwrap_or_else(|| ShStr::from("\n"));
+    let format  = args.opt_value("format");
+    let sep = args
+      .opt_value("separator")
+      .unwrap_or_else(|| ShStr::from("\n"));
     let equal_width = args.has_opt("equal-width");
 
     if format.is_some() && equal_width {
@@ -146,14 +160,14 @@ impl super::Builtin for Seq {
       2 => (Some(arg_vec[0]), None, arg_vec[1]), // `seq 1 10`
       3 => (Some(arg_vec[0]), Some(arg_vec[1]), arg_vec[2]), // `seq 1 2 10`
 
-      _ => return Err(sherr!(ExecFail @ args.cmd_span(), "too many arguments"))
+      _ => return Err(sherr!(ExecFail @ args.cmd_span(), "too many arguments")),
     };
 
     let (range, precision) = parse_seq_args(first, inc, last).promote_err(args.cmd_span())?;
 
     let float_fmt = match &format {
       Some(fmt) => Some(FloatFormat::parse(fmt.as_bytes(), Some(args.cmd_span()))?),
-      None => None,
+      None      => None,
     };
 
     let zero_inc = match &range {
@@ -178,9 +192,13 @@ impl super::Builtin for Seq {
       };
 
       if needs_negative {
-        return Err(sherr!(ExecFail @ args.cmd_span(), "increment must be negative when last < first"));
+        return Err(
+          sherr!(ExecFail @ args.cmd_span(), "increment must be negative when last < first"),
+        );
       } else if needs_positive {
-        return Err(sherr!(ExecFail @ args.cmd_span(), "increment must be positive when last > first"));
+        return Err(
+          sherr!(ExecFail @ args.cmd_span(), "increment must be positive when last > first"),
+        );
       }
     }
 
@@ -207,26 +225,26 @@ impl super::Builtin for Seq {
 
     match range {
       Range::Int { first, inc, last } => {
-        let mut acc = first;
-        let keep_going = |acc| if inc > 0 { acc <= last } else { acc >= last };
+        let mut acc        = first;
+        let     keep_going = |acc| if inc > 0 { acc <= last } else { acc >= last };
 
         while keep_going(acc) {
           let text = match &float_fmt {
             Some(fmt) => fmt.render(acc as f64)?,
-            None => varstr!("{acc}"),
+            None      => varstr!("{acc}"),
           };
           emit(&text);
 
           acc = match acc.checked_add(inc) {
             Some(next) => next,
-            None => break
+            None       => break,
           }
         }
       }
 
       Range::Float { first, inc, last } => {
-        let mut step = 0i64;
-        let keep_going = |acc| if inc > 0.0 { acc <= last } else { acc >= last };
+        let mut step       = 0i64;
+        let     keep_going = |acc| if inc > 0.0 { acc <= last } else { acc >= last };
 
         loop {
           let acc = first + (step as f64) * inc;
@@ -236,13 +254,13 @@ impl super::Builtin for Seq {
 
           let text = match &float_fmt {
             Some(fmt) => fmt.render(acc)?,
-            None => plain(acc),
+            None      => plain(acc),
           };
           emit(&text);
 
           step = match step.checked_add(1) {
             Some(next) => next,
-            None => break
+            None       => break,
           }
         }
       }

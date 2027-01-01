@@ -1090,7 +1090,7 @@ fn scan_brace_group(
   span: Span,
   start: usize,
 ) -> CtxTk {
-  let base = span.range().start;
+  let     base       = span.range().start;
 
   let mut items      = vec![];
   let mut inner      = vec![];
@@ -1108,7 +1108,7 @@ fn scan_brace_group(
   while let Some((i, ch)) = chars.next() {
     *consumed += ch.len_utf8();
     let at = i + base;
-    end    = at + ch.len_utf8();
+    end = at + ch.len_utf8();
 
     match ch {
       '\\' => {
@@ -1125,7 +1125,10 @@ fn scan_brace_group(
           if q == quote {
             break;
           }
-          if q == '\\' && quote == '"' && let Some((_, esc)) = chars.next() {
+          if q == '\\'
+            && quote == '"'
+            && let Some((_, esc)) = chars.next()
+          {
             *consumed += esc.len_utf8();
             end += esc.len_utf8();
           }
@@ -1133,7 +1136,7 @@ fn scan_brace_group(
       }
       '{' => {
         let nested = scan_brace_group(chars, consumed, span, at);
-        end        = nested.range().end;
+        end = nested.range().end;
         inner.push(nested);
       }
       ',' => {
@@ -2230,7 +2233,7 @@ mod tests {
   }
 
   fn brace_items(src: &str) -> Vec<String> {
-    let tk      = parse_first(src);
+    let     tk  = parse_first(src);
     let mut hit = vec![];
     find_all(&tk, CtxTkRule::BraceItem, &mut hit);
     hit

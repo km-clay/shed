@@ -334,8 +334,8 @@ impl Tk {
     if self.is_literal() {
       return Ok(self.into());
     }
-    let span = self.span;
-    let raw  = self.slice();
+    let span         = self.span;
+    let raw          = self.slice();
 
     let alternatives = brace::expand_braces_full(Some(span), &raw);
     if let [single] = alternatives.as_slice() {

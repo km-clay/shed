@@ -809,7 +809,7 @@ fn prefix_of(strat: &CompStrat) -> &str {
     | CompStrat::Command { prefix } => prefix,
     CompStrat::Argument { path } | CompStrat::Files { path } => path,
     CompStrat::BraceItem { word, item, .. } => &word[item.clone()],
-    CompStrat::Separator | CompStrat::Null => "",
+    CompStrat::Separator | CompStrat::Null  => "",
   }
 }
 
@@ -2019,16 +2019,16 @@ fn windowed_match_uses_absolute_indices() {
 /// reads the cwd, so leaving the process inside a deleted directory makes
 /// every later test fail at construction.
 fn tab_with_cursor_back(dir: &str, build: impl FnOnce(&Path), line: &str, left: usize) -> String {
-  let tmp  = std::env::temp_dir().join(dir);
-  let _    = std::fs::create_dir_all(&tmp);
+  let tmp = std::env::temp_dir().join(dir);
+  let _   = std::fs::create_dir_all(&tmp);
   build(&tmp);
 
   let prev = std::env::current_dir().ok();
   std::env::set_current_dir(&tmp).unwrap();
 
   let result = {
-    let (mut vi, _g) = test_vi("");
-    let mut input    = line.as_bytes().to_vec();
+    let     (mut vi, _g) = test_vi("");
+    let mut input        = line.as_bytes().to_vec();
     for _ in 0..left {
       input.extend_from_slice(b"\x1b[D");
     }
@@ -2052,16 +2052,16 @@ fn tab_with_cursor_back(dir: &str, build: impl FnOnce(&Path), line: &str, left: 
 /// As `tab_with_cursor_back`, but renders the cursor position in the result as
 /// a `|`, so tests can pin where the caret lands and not just the text.
 fn tab_showing_cursor(dir: &str, build: impl FnOnce(&Path), line: &str, left: usize) -> String {
-  let tmp  = std::env::temp_dir().join(dir);
-  let _    = std::fs::create_dir_all(&tmp);
+  let tmp = std::env::temp_dir().join(dir);
+  let _   = std::fs::create_dir_all(&tmp);
   build(&tmp);
 
   let prev = std::env::current_dir().ok();
   std::env::set_current_dir(&tmp).unwrap();
 
   let marked = {
-    let (mut vi, _g) = test_vi("");
-    let mut input    = line.as_bytes().to_vec();
+    let     (mut vi, _g) = test_vi("");
+    let mut input        = line.as_bytes().to_vec();
     for _ in 0..left {
       input.extend_from_slice(b"\x1b[D");
     }
@@ -2163,12 +2163,7 @@ fn tab_completes_an_unterminated_brace_segment() {
   // comes from the alternatives already in the group: `bar` only resolves if
   // `biz.txt` follows the group, so that is factored out of the segment and
   // the group is closed in front of it.
-  let line = tab_with_cursor_back(
-    "shed_test_brace_open",
-    brace_fixture,
-    "echo foo{bar,bu",
-    0,
-  );
+  let line = tab_with_cursor_back("shed_test_brace_open", brace_fixture, "echo foo{bar,bu", 0);
   assert_eq!(line, "echo foo{bar,buzz}biz.txt");
 }
 
@@ -2388,7 +2383,12 @@ fn tab_completes_an_empty_autoclosed_brace_group() {
   );
   assert_eq!(
     names,
-    ["bar,}biz.txt", "baz,}biz.txt", "boz,}biz.txt", "buzz,}biz.txt"]
+    [
+      "bar,}biz.txt",
+      "baz,}biz.txt",
+      "boz,}biz.txt",
+      "buzz,}biz.txt"
+    ]
   );
   assert_eq!(span, (9, 10), "the closer must be inside the replaced span");
 }

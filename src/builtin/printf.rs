@@ -58,9 +58,9 @@ pub(super) struct FloatFormat(StrFormatter<'static, PrintfFmt>);
 
 impl FloatFormat {
   pub(super) fn parse(fmt: &[u8], span: Option<Span>) -> ShResult<Self> {
-    let formatter = StrFormatter::parse(&PRINTF_FMT, fmt)?;
-    let shown     = fmt.to_str_lossy();
-    let mut seen  = 0;
+    let     formatter = StrFormatter::parse(&PRINTF_FMT, fmt)?;
+    let     shown     = fmt.to_str_lossy();
+    let mut seen      = 0;
 
     for conv in formatter.specs() {
       match conv {

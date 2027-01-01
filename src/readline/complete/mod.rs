@@ -277,10 +277,7 @@ impl CompStrat {
   ///
   /// The returned cursor is relative to the word, matching what
   /// `complete_brace_item` indexes with.
-  fn from_brace_item(
-    branch: &[&CtxTk],
-    cursor_pos: usize,
-  ) -> Option<(Self, Range<usize>, usize)> {
+  fn from_brace_item(branch: &[&CtxTk], cursor_pos: usize) -> Option<(Self, Range<usize>, usize)> {
     let leaf = branch.last()?;
     if !matches!(leaf.class(), CtxTkRule::BraceItem) {
       return None;
@@ -322,7 +319,6 @@ impl CompStrat {
         slots: group.sub_tokens().len(),
         siblings,
       },
-
       // start of leaf to end of group
       leaf.range().start..group.range().end,
       cursor_pos.saturating_sub(base),
@@ -918,7 +914,7 @@ fn complete_brace_item(
   // of what gets replaced; otherwise only this alternative is touched.
   let factored    = tail.is_empty();
   let replace_end = if factored { group.end } else { item.end };
-  let between     = if factored {
+  let between = if factored {
     word
       .get(item.end..group.end)
       .map_or("", |mid| mid.strip_suffix('}').unwrap_or(mid))
@@ -939,8 +935,8 @@ fn complete_brace_item(
   // literal form back over its candidates. Each half of the alternative is
   // unescaped after the split, so no literal-to-expanded index mapping is
   // needed either.
-  let seg_pre  = unescape_for_completion(seg_pre);
-  let seg_post = unescape_for_completion(seg_post);
+  let seg_pre   = unescape_for_completion(seg_pre);
+  let seg_post  = unescape_for_completion(seg_post);
 
   let first_alt = slots <= 1;
 
@@ -949,14 +945,14 @@ fn complete_brace_item(
   // thing keeps the braces balanced wherever the item sits; first, last or
   // in the middle, nested or not. Any *other* group in the word still expands,
   // which is what gives each branch its own concrete prefix and suffix.
-  let probe = format!("{head}{hole}{tail}");
+  let probe     = format!("{head}{hole}{tail}");
 
   let expanded_siblings = siblings
     .iter()
     .map(|sib| unescape_for_completion(sib))
     .collect::<Vec<String>>();
   let match_siblings: HashSet<&str> = expanded_siblings.iter().map(String::as_str).collect();
-  let siblings: HashSet<&str> = siblings.iter().map(String::as_str).collect();
+  let siblings      : HashSet<&str> = siblings.iter().map(String::as_str).collect();
   let opts = GlobOpts::new()
     .no_case(shopt!(prompt.completion_ignore_case))
     .null_glob(true);
@@ -969,8 +965,8 @@ fn complete_brace_item(
     let Some((pre, post)) = shape.split_once(hole.as_str()) else {
       continue;
     };
-    let pre  = unescape_for_completion(pre);
-    let post = unescape_for_completion(post);
+    let pre         = unescape_for_completion(pre);
+    let post        = unescape_for_completion(post);
     let (pre, post) = (pre.as_str(), post.as_str());
 
     let suffixes = if !factored {
@@ -997,7 +993,7 @@ fn complete_brace_item(
       }
 
       // The first alternative gets a comma, to continue the group
-      let comma   = if first_alt { "," } else { "" };
+      let comma = if first_alt { "," } else { "" };
       let content = if factored {
         format!("{found}{comma}{between}}}{trailing}")
       } else {
@@ -1076,7 +1072,7 @@ fn group_suffixes(head: &str, siblings: &HashSet<&str>, opts: GlobOpts) -> HashS
   for sib in siblings {
     let cut  = head.len() + sib.len();
     let hits = glob::expand_glob_with(format!("{head}{sib}*").as_bytes(), opts);
-    let set  = hits
+    let set = hits
       .iter()
       .filter_map(|hit| {
         String::from_utf8_lossy(hit)
@@ -1091,7 +1087,7 @@ fn group_suffixes(head: &str, siblings: &HashSet<&str>, opts: GlobOpts) -> HashS
     }
     common = Some(match common {
       Some(prev) => prev.intersection(&set).cloned().collect(),
-      None => set,
+      None       => set,
     });
   }
 
@@ -1120,10 +1116,9 @@ fn split_group_suffix<'b>(
 
   match best {
     Some(suffix) => body.split_at(body.len() - suffix.len()),
-    None => (body, ""),
+    None         => (body, ""),
   }
 }
-
 
 /// Glob filesystem paths starting with `path`. Expects `path` to be
 /// pre-expanded; callers route through `with_expanded_prefix` for that.
@@ -1399,7 +1394,11 @@ impl CompSpec for BashCompSpec {
       path_candidates.extend(with_expanded_prefix(prefix, prefix.len(), complete_dirs));
     }
     if self.targets.contains(CompFlags::CMDS) {
-      path_candidates.extend(with_expanded_prefix(prefix, prefix.len(), complete_commands));
+      path_candidates.extend(with_expanded_prefix(
+        prefix,
+        prefix.len(),
+        complete_commands,
+      ));
     }
 
     // name-shaped: matched against the expanded form, then re-prefixed with
@@ -1938,9 +1937,11 @@ impl SimpleCompleter {
       CompStrat::Tilde { prefix }     => CompResult::from_candidates(complete_users(&prefix)),
       CompStrat::ExCommand { prefix } => CompResult::from_candidates(complete_ex_commands(&prefix)),
       CompStrat::Builtin { prefix }   => CompResult::from_candidates(complete_builtins(&prefix)),
-      CompStrat::Command { prefix } => {
-        CompResult::from_candidates(with_expanded_prefix(&prefix, prefix.len(), complete_commands))
-      }
+      CompStrat::Command { prefix } => CompResult::from_candidates(with_expanded_prefix(
+        &prefix,
+        prefix.len(),
+        complete_commands,
+      )),
       CompStrat::Files { path } => {
         if self.dirs_only {
           CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_dirs))
@@ -1969,11 +1970,7 @@ impl SimpleCompleter {
           // the word as a path instead, which means widening the replacement
           // back out to the whole word.
           self.token_span = (word_span.start, word_span.end);
-          CompResult::from_candidates(with_expanded_prefix(
-            &word,
-            leaf_cursor_pos,
-            complete_path,
-          ))
+          CompResult::from_candidates(with_expanded_prefix(&word, leaf_cursor_pos, complete_path))
         } else {
           CompResult::from_candidates(candidates)
         }
@@ -1995,9 +1992,17 @@ impl SimpleCompleter {
           CompSpecResult::NoMatch { flags } => {
             self.add_space = flags.contains(CompOptFlags::SPACE);
             if flags.contains(CompOptFlags::DIRNAMES) || self.dirs_only {
-              CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_dirs))
+              CompResult::from_candidates(with_expanded_prefix(
+                &path,
+                leaf_cursor_pos,
+                complete_dirs,
+              ))
             } else if flags.contains(CompOptFlags::DEFAULT) {
-              CompResult::from_candidates(with_expanded_prefix(&path, leaf_cursor_pos, complete_path))
+              CompResult::from_candidates(with_expanded_prefix(
+                &path,
+                leaf_cursor_pos,
+                complete_path,
+              ))
             } else {
               CompResult::NoMatch
             }
