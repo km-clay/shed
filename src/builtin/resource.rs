@@ -45,12 +45,21 @@ enum LimitReq {
 trait ResSpec {
   fn key(&self) -> &'static str;
   fn label(&self) -> &'static str;
-  fn resource(&self) -> Resource;
+  fn resource(&self) -> Option<Resource>;
   /// Bytes per recorded unit
   fn scale(&self) -> rlim_t;
 
+  fn resource_or_err(&self) -> ShResult<Resource> {
+    self.resource().ok_or_else(|| {
+      sherr!(
+        ExecFail,
+        "ulimit: {} is not supported on this platform", self.key()
+      )
+    })
+  }
+
   fn get(&self) -> ShResult<(rlim_t, rlim_t)> {
-    getrlimit(self.resource()).map_err(|e| {
+    getrlimit(self.resource_or_err()?).map_err(|e| {
       sherr!(
         ExecFail,
         "failed to get {} limit: {e}", self.key()
@@ -59,7 +68,7 @@ trait ResSpec {
   }
 
   fn set(&self, soft: rlim_t, hard: rlim_t) -> ShResult<()> {
-    setrlimit(self.resource(), soft, hard).map_err(|e| {
+    setrlimit(self.resource_or_err()?, soft, hard).map_err(|e| {
       sherr!(
         ExecFail,
         "failed to set {} limit: {e}", self.key()
@@ -84,7 +93,7 @@ macro_rules! res_spec {
       fn label(&self) -> &'static str {
         $label
       }
-      fn resource(&self) -> Resource {
+      fn resource(&self) -> Option<Resource> {
         $resource
       }
       fn scale(&self) -> rlim_t {
@@ -99,52 +108,53 @@ res_spec!(
   Core,
   "core",
   "core file size              (blocks, -c)",
-  Resource::RLIMIT_CORE,
+  Some(Resource::RLIMIT_CORE),
   1024
 );
 res_spec!(
   FSize,
   "fsize",
   "file size                   (blocks, -f)",
-  Resource::RLIMIT_FSIZE,
+  Some(Resource::RLIMIT_FSIZE),
   1024
 );
 res_spec!(
   Fds,
   "fds",
   "open files                          (-n)",
-  Resource::RLIMIT_NOFILE,
+  Some(Resource::RLIMIT_NOFILE),
   1
 );
 res_spec!(
   Stack,
   "stack",
   "stack size                  (kbytes, -s)",
-  Resource::RLIMIT_STACK,
+  Some(Resource::RLIMIT_STACK),
   1024
 );
 res_spec!(
   VMem,
   "vmem",
   "virtual memory              (kbytes, -v)",
-  Resource::RLIMIT_AS,
+  Some(Resource::RLIMIT_AS),
   1024
 );
 res_spec!(
   Procs,
   "procs",
   "max user processes                  (-u)",
-  Resource::RLIMIT_NPROC,
-  1,
-  {
-    // `RLIMIT_NPROC` is not portable, so this resource carries its own setter.
-    fn set(&self, soft: rlim_t, hard: rlim_t) -> ShResult<()> {
-      ulimit_nproc(soft, hard)
-    }
-  }
+  NPROC,
+  1
 );
 
 const RESOURCES: &[&dyn ResSpec] = &[&Core, &FSize, &Fds, &Stack, &Procs, &VMem];
+
+/// `RLIMIT_NPROC` exists only on Linux-likes; elsewhere `-u` has no kernel
+/// counterpart and reports as unsupported.
+#[cfg(linux_like)]
+const NPROC: Option<Resource> = Some(Resource::RLIMIT_NPROC);
+#[cfg(not(linux_like))]
+const NPROC: Option<Resource> = None;
 
 /// The resource a bare `ulimit` reports. POSIX specifies `-f`.
 const DEFAULT_RES: &dyn ResSpec = &FSize;
@@ -296,26 +306,6 @@ impl super::Builtin for ULimit {
 
     util::with_status(0)
   }
-}
-
-#[cfg(linux_like)]
-fn ulimit_nproc(soft: rlim_t, hard: rlim_t) -> ShResult<()> {
-  setrlimit(Resource::RLIMIT_NPROC, soft, hard).map_err(|e| {
-    sherr!(
-      ExecFail,
-      "failed to set process limit: {e}"
-    )
-  })?;
-
-  Ok(())
-}
-
-#[cfg(not(linux_like))]
-fn ulimit_nproc(_soft: rlim_t, _hard: rlim_t) -> ShResult<()> {
-  Err(sherr!(
-    ExecFail,
-    "ulimit -u (max user processes) is not supported on this platform",
-  ))
 }
 
 fn format_symbolic(bits: stat::mode_t) -> String {
