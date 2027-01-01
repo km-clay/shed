@@ -695,6 +695,17 @@ impl ShedLine {
     self.focused_history().fuzzy_finder.as_mut()
   }
 
+  /// Erase the active overlay's rows and forget the cursor displacement
+  fn tear_down_overlay(&mut self) {
+    if let Some(comp) = self.completer.as_mut() {
+      comp.clear();
+    }
+    if let Some(finder) = self.history_fzf() {
+      finder.clear();
+    }
+    self.overlay_cursor_offset = 0;
+  }
+
   fn refresh_prompt(&mut self) {
     self.prompt.refresh();
   }
@@ -857,9 +868,7 @@ impl ShedLine {
         self.hist_preview_orig = None;
         let entry_idx = cmd.id().unwrap(); // history entries having an id to unwrap is an invariant.
         self.scroll_history_to(entry_idx);
-        if let Some(finder) = self.history_fzf() {
-          finder.clear();
-        }
+        self.tear_down_overlay();
         self.focused_history().stop_search();
 
         params::with_vars([("HIST_ENTRY".into(), cmd.content().to_string())], || {
@@ -879,9 +888,7 @@ impl ShedLine {
           self.core.focused_editor().set_cursor_from_flat(cursor);
         }
         self.core.editor.clear_hint();
-        if let Some(finder) = self.history_fzf() {
-          finder.clear();
-        }
+        self.tear_down_overlay();
         set_editmode_var(&*self.core.mode).ok();
         self.focused_history().stop_search();
         self.refresh_ui();
@@ -906,9 +913,7 @@ impl ShedLine {
       autocmd!(OnCompletionCancel);
 
       this.update_editor_hint();
-      if let Some(comp) = this.completer.as_mut() {
-        comp.clear();
-      }
+      this.tear_down_overlay();
       this.completer = None;
       set_editmode_var(&*this.core.mode).ok();
       this.refresh_ui();
@@ -931,9 +936,7 @@ impl ShedLine {
         }
         self.update_editor_hint();
         // clear() needs old_layout to erase the selector, so clear before dropping
-        if let Some(comp) = self.completer.as_mut() {
-          comp.clear();
-        }
+        self.tear_down_overlay();
         self.completer = None;
         self.needs_redraw = true;
 

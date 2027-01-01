@@ -2565,6 +2565,30 @@ fn tab_brace_caret_for_a_non_last_alternative() {
   assert_eq!(line, "echo foo{boz|,buzz}biz.txt");
 }
 
+// ===================== Overlay teardown ==================================
+
+#[test]
+fn tearing_down_an_overlay_forgets_its_cursor_displacement() {
+  // `position_overlay_cursor` parks the cursor one row below the prompt and
+  // records it; `clear` walks the cursor back itself, so the teardown has to
+  // drop the record with it. Left set, the next frame issues an unpaired
+  // `Up(1)` and clears a row too high, eating the output above the prompt.
+  //
+  // This pins the helper's contract directly. It cannot observe the rendering
+  // symptom: the next frame's `mem::take` zeroes the field either way, so an
+  // assertion made after a redraw would hold even with the reset removed.
+  let     _g     = TestGuard::new();
+  let     prompt = crate::readline::Prompt::default();
+  let mut vi     = crate::readline::ShedLine::new_no_hist(prompt).unwrap();
+
+  vi.overlay_cursor_offset = 1;
+  vi.tear_down_overlay();
+  assert_eq!(
+    vi.overlay_cursor_offset, 0,
+    "teardown must drop the overlay's cursor displacement"
+  );
+}
+
 // ===================== expanded_cursor =====================
 
 #[test]
