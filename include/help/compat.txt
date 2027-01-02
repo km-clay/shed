@@ -77,6 +77,17 @@ DEVIATIONS                                                  *shed-deviations*
                   cleanly. Genuine empty fields (zero bytes) are
                   preserved.                                |builtin-read|
 
+  `enable`        `enable` cannot disable itself. `bash`
+                  allows `enable -n enable`, which leaves no
+                  way to re-enable anything for the rest of
+                  the session. An unknown name exits 2
+                  rather than `bash`'s 1, and `-a` with
+                  names is an error rather than silently
+                  ignored. `bash`'s `-p` and `-s` listing
+                  flags and its `-f`/`-d` dynamic loading
+                  are not implemented; `shed` has no
+                  loadable builtins.                        |builtin-enable|
+
   arrays          A bare `$arr` expands to every element of the array,
                   and `${#arr}` is the element count. In `bash`, `$arr`
                   is just `${arr[0]}` and `${#arr}` is the length of

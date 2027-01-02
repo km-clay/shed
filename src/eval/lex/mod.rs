@@ -727,7 +727,7 @@ impl<'a> LexStream<'a> {
   /// Lex the source as a word list rather than as commands, so that a leading
   /// `{`, `(` or `name()` is read as part of a word instead of opening a brace
   /// group, subshell or function definition.
-  pub(crate) fn as_word_list(mut self) -> Self {
+  pub(crate) fn word_list(mut self) -> Self {
     self.flags &= !LexFlags::NEXT_IS_CMD;
     self
   }

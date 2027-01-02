@@ -28,8 +28,7 @@ use bitflags::bitflags;
 use bstr::ByteSlice;
 
 use crate::{
-  builtin::BUILTIN_NAMES,
-  defer,
+  builtin, defer,
   eval::{
     execute::classify::{in_cd_path, is_in_path},
     lex::{LexFlags, LexStream, Span, Tk, TkFlags, TkRule, scan_cmd_sub_body},
@@ -258,7 +257,7 @@ fn is_valid_cmd(command: &Tk) -> Option<CmdKind> {
     let meta = cmd_path.metadata().ok()?;
 
     (!meta.is_dir() && meta.permissions().mode() & 0o111 != 0).then_some(CmdKind::External)
-  } else if BUILTIN_NAMES.contains(&name.as_bytes()) {
+  } else if builtin::lookup_builtin(&name).is_some() {
     Some(CmdKind::Builtin)
   } else {
     let util = cmd::which_util(&name)?;

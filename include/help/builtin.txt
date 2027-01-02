@@ -24,6 +24,7 @@ The following builtins are available:
   `dirs`        display the directory stack                  |builtin-dirs|
   `disown`      remove a job from the job table              |builtin-disown|
   `echo`        print arguments to stdout                    |builtin-echo|
+  `enable`      enable or disable shell builtins             |builtin-enable|
   `eval`        evaluate a string as shell input             |builtin-eval|
   `excmd`       define or list ex-mode command aliases       |builtin-excmd|
   `exec`        replace the shell process with a command     |builtin-exec|
@@ -1368,6 +1369,48 @@ ECHO                                             *builtin-echo* *echo*
       ```echo hello world```
       ```echo -n no newline```
       ```echo -e 'line1\nline2'```
+
+==============================================================================
+ENABLE                                           *builtin-enable* *enable*
+
+  `enable [-a] [-n] [name ...]`
+
+  Enable or disable shell builtins. A disabled builtin is no longer found
+  by command lookup, so a program of the same name in `$PATH` runs in its
+  place.
+
+  `-n`    disable each {name}, or list the disabled builtins
+  `-a`    list every builtin, enabled and disabled
+
+  Given {name}s, each one is enabled, or disabled with `-n`. It is an error
+  to name something that is not a builtin; the remaining {name}s are still
+  processed.
+
+  Given no {name}s, the current state is printed as the `enable` commands
+  that would restore it:
+
+      ```enable```         list the builtins that are enabled
+      ```enable -n```      list the builtins that are disabled
+      ```enable -a```      list every builtin, prefixed by its own state
+
+  `-a` cannot be combined with {name}s.
+
+  A disabled builtin is hidden from |builtin-type|, |builtin-command| and
+  |builtin-builtin| as well as from ordinary command lookup: each of them
+  reports the external program instead. If `$PATH` holds no such program,
+  the command fails with status 127.
+
+  `enable` itself cannot be disabled, so the shell can always get back to a
+  working state.
+
+  Disabling affects only the current shell. A subshell inherits the set of
+  disabled builtins, but changes it makes do not propagate back out.
+
+  Examples:
+
+      ```enable -n echo```      run `/bin/echo` for subsequent `echo` calls
+      ```enable echo```         restore the builtin
+      ```enable -n```           show what is currently disabled
 
 ==============================================================================
 EVAL                                             *builtin-eval* *eval*

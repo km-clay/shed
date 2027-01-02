@@ -12,7 +12,7 @@ use std::{
 
 use bstr::ByteSlice;
 
-use crate::{builtin, shopt, state::Shed, try_var, var};
+use crate::{builtin, eval::parse::ast::TkId, shopt, state::Shed, try_var, var};
 
 use super::{
   lex::{Tk, TkFlags},
@@ -106,11 +106,9 @@ pub(super) fn can_autocd(cmd: &Tk) -> bool {
   shopt!(core.autocd) && in_cd_path(cmd) && !is_in_path(cmd)
 }
 
-pub(crate) fn is_builtin(cmd: NodeId, tree: &Ast) -> bool {
-  let Some(cmd_word) = tree.command_for(cmd) else {
-    return false;
-  };
-  let cmd = cmd_word.slice();
+pub(crate) fn is_builtin(cmd: TkId, tree: &Ast) -> bool {
+  let cmd_word = &tree[cmd];
+  let cmd      = cmd_word.slice();
 
   !is_func(&cmd)
     && builtin::fork_behavior_for(&cmd).is_some_and(|b| !b.forks())
@@ -127,7 +125,7 @@ pub(super) fn runs_inline(cmd: &Node, tree: &Ast) -> bool {
       }
       let cmd_id   = cmd.get_command().unwrap();
       let cmd_word = &tree[cmd_id];
-      is_func(&cmd_word.slice()) || cmd_word.flags.contains(TkFlags::BUILTIN)
+      is_func(&cmd_word.slice()) || is_builtin(cmd_id, tree)
     }
     NdRule::List { .. }
     | NdRule::Conjunction { .. }
@@ -154,7 +152,7 @@ pub(super) fn will_fork(cmd: &Node, tree: &Ast) -> bool {
     NdRule::Command { argv, .. } if !argv.is_empty() => {
       let cmd_id   = cmd.get_command().unwrap();
       let cmd_word = &tree[cmd_id];
-      !(is_func(&cmd_word.slice()) || cmd_word.flags.contains(TkFlags::BUILTIN))
+      !(is_func(&cmd_word.slice()) || is_builtin(cmd_id, tree))
     }
     _ => false,
   }

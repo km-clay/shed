@@ -190,9 +190,10 @@ impl AstCache {
 
 /// Derived state that may be discarded at any time.
 ///
-/// Invalidation is expressed as *events* (`funcs_changed`, `env_changed`) rather
-/// than per-cache clears, so that adding a cache which depends on, say, the
-/// function table is one edit here instead of a hunt through call sites.
+/// Invalidation is expressed as *events* (`funcs_changed`, `builtins_changed`,
+/// `env_changed`) rather than per-cache clears, so that adding a cache which
+/// depends on, say, the function table is one edit here instead of a hunt
+/// through call sites.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CacheTab {
   fork    : ForkMemo,
@@ -216,6 +217,11 @@ impl CacheTab {
   }
   /// A function was defined, removed, or the table cleared wholesale.
   pub(crate) fn funcs_changed(&mut self) {
+    self.fork.clear();
+  }
+
+  /// A builtin was enabled or disabled.
+  pub(crate) fn builtins_changed(&mut self) {
     self.fork.clear();
   }
 

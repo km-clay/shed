@@ -4,7 +4,7 @@ use itertools::Itertools;
 use nix::sys::stat;
 
 use crate::{
-  HashSet,
+  HashSet, builtin,
   eval::{
     execute,
     parse::{
@@ -99,16 +99,24 @@ pub(crate) fn isolation_guard(args: Option<Vec<Word>>) -> impl Drop {
   let shopt_guard      = shopt_guard();
   let logic_guard      = logic_guard();
   let positional_guard = positional_guard();
+  let mask_guard       = builtin_mask_guard();
   let fork             = Shed::meta_mut(|m| m.enter_fork(false));
   guard((), move |()| {
     drop(shopt_guard);
     drop(cwd_guard);
     drop(umask_guard);
     drop(positional_guard);
+    drop(mask_guard);
     drop(logic_guard);
     drop(ceiling_guard);
     drop(fork);
   })
+}
+
+/// Snapshot the set of builtins `enable -n` has disabled, restoring it on drop.
+pub(crate) fn builtin_mask_guard() -> impl Drop {
+  let saved = builtin::snapshot_mask();
+  guard(saved, builtin::restore_mask)
 }
 
 /// Snapshot the function/trap table, restoring it on drop.

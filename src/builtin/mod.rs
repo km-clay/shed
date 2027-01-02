@@ -58,6 +58,7 @@ mod complete;
 mod dirjump;
 mod dirstack;
 mod echo;
+mod enable;
 mod evaluate;
 mod exec;
 mod fcntl;
@@ -107,6 +108,7 @@ mod vice;
 mod zd;
 
 pub(crate) use argv::{BuiltinArgs, join_raw_args};
+pub(crate) use enable::{restore_mask, snapshot_mask};
 pub(crate) use help::HELP_PAGE_INSTALL_DIR;
 use opt::{OptSpec, Parsed};
 
@@ -126,7 +128,7 @@ macro_rules! register_builtins {
   };
 }
 
-// these have to be in alphabetical order, because of the way lookup_builtin() works
+// these have to be in alphabetical order, because of the way lookup_builtin_idx() works
 // if the list is unsorted, that is a compile error thanks to the const evaluation above
 register_builtins! {
   b"."          => source  ::Source,
@@ -154,6 +156,7 @@ register_builtins! {
   b"dirs"       => dirstack::Dirs,
   b"disown"     => jobctl  ::Disown,
   b"echo"       => echo    ::Echo,
+  b"enable"     => enable  ::Enable,
   b"eval"       => evaluate::Eval,
   b"excmd"      => alias   ::ExCmd,
   b"exec"       => exec    ::Exec,
@@ -236,14 +239,23 @@ register_builtins! {
   b"zd"         => zd      ::Zd,
 }
 
-/// Lookup a name in the builtin table via binary search
+/// Look up a name in the builtin table.
 ///
-/// Binary search means the table must be sorted.
+/// Returns `None` for a builtin that `enable -n` disabled, so that command
+/// lookup falls through to `$PATH`.
 pub(super) fn lookup_builtin(name: &[u8]) -> Option<&'static dyn Builtin> {
-  BUILTIN_TABLE
-    .binary_search_by_key(&name, |(n, _)| n)
-    .ok()
-    .map(|idx| BUILTIN_TABLE[idx].1 as &dyn Builtin)
+  let idx = lookup_builtin_idx(name)?;
+  if !enable::any_disabled() {
+    return BUILTIN_TABLE.get(idx).map(|(_, b)| *b);
+  }
+
+  let enabled = !enable::disable_mask_bit(idx);
+  enabled.then(|| BUILTIN_TABLE[idx].1 as &dyn Builtin)
+}
+
+/// Binary search means the table must be sorted.
+pub(super) fn lookup_builtin_idx(name: &[u8]) -> Option<usize> {
+  BUILTIN_TABLE.binary_search_by_key(&name, |(n, _)| n).ok()
 }
 
 pub(crate) fn is_special_builtin(name: &[u8]) -> bool {

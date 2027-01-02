@@ -5,15 +5,14 @@
 //! handling, and error propagation.
 
 use super::{
-  lex::{self, KEYWORDS, LexFlags, Span, Tk, TkFlags},
+  lex::{self, KEYWORDS, LexFlags, Span, Tk},
   parse::{
     self,
     ast::{Ast, NodeId},
   },
 };
 use crate::{
-  builtin::{self, BUILTIN_NAMES},
-  errln,
+  builtin, errln,
   state::{self, ForkKind, cache::CacheTab},
 };
 use crate::{
@@ -445,7 +444,7 @@ impl Dispatcher {
     if allow_func && classify::is_func(&cmd_word) {
       // function
       self.exec_func(tree, node)
-    } else if cmd.flags.contains(TkFlags::BUILTIN) || BUILTIN_NAMES.contains(&cmd_word.as_bytes()) {
+    } else if builtin::lookup_builtin(&cmd_word).is_some() {
       // builtin
       self.exec_builtin(tree, node, cmd_word.as_bytes())
     } else if classify::is_arith(cmd) {

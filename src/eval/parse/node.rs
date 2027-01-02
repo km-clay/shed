@@ -421,7 +421,10 @@ fn node_fork_behavior(tree: &Ast, node_id: NodeId, simple: bool) -> ForkReport {
           return;
         }
         if !classify::is_func_node(id, tree) {
-          if classify::is_builtin(id, tree) {
+          let node = &tree[id];
+          if let Some(cmd) = node.get_command()
+            && classify::is_builtin(cmd, tree)
+          {
             let arguments   = tree[*argv].get(1..).unwrap_or_default();
             let is_pipe_cmd = node.flags.contains(NdFlags::PIPE_CMD);
             let behavior = node
