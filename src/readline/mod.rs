@@ -1294,6 +1294,10 @@ impl ShedLine {
         let mut res = LoopAction::Continue;
 
         let cancelled = util::with_saved_status(|| -> ShResult<bool> {
+          // If user command fails and there are no autocmds,
+          // then it is always cancelled because the old status carries over
+          // Reset here. Note that this means they cannot depend on $?
+          Shed::set_status(0);
           for cmd in cmds {
             if let LoopAction::Break = interactive::run_prompt_command(
               cmd.command().to_string(),
